@@ -60,7 +60,7 @@ const limits = (existsSync(numbers) ? readdirSync(numbers) : []).map((f) => read
 const long = [2, 26].map((h) => {
   const r = read(`hours-${h}.json`)
   if (!r) return [`${h} hour test`, 'not run', '', '']
-  const text = `${r.typed} inputs, ${r.missed} dropped, ${r.lost} terminals lost, slowest ${r.slowestMs} ms`
+  const text = `${r.typed} inputs, ${r.missed} dropped, ${r.lost} terminals lost, ${r.crashes ?? 0} crashes, slowest ${r.slowestMs} ms${r.sleeps ? `, slept ${r.sleeps} times` : ''}`
   return [`${h} hour test (last result)`, r.ok ? (r.done ? 'pass' : `running, ${r.ranHours} h`) : 'FAIL', text, '']
 })
 const i = rows.findIndex((r) => r[0].startsWith('Limits'))
