@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest'
+import { ago, cut, folderName, inside, rootOf, tilde } from './names'
+import { arrange, badName, baseName, iconFor, join, litFolder, parent } from './tree'
+import { claudeLine, shellArg, shellPath, shellPaths } from './paste'
+import { freshState, readState, restartedLine } from './state'
+import { commandFor, SHORTCUTS, type Command, type Key } from './keys'
+
+const H = '/Users/me'
+
+describe('names', () => {
+  it('are the folder a terminal is in', () => {
+    expect(folderName('/Users/me/code/blog', H)).toBe('blog')
+    expect(folderName('/Users/me/code/blog/', H)).toBe('blog')
+    expect(folderName(H, H)).toBe('~')
+    expect(folderName('/', H)).toBe('/')
+    expect(folderName('/tmp/a b', H)).toBe('a b')
+  })
+  it('say which project a subfolder is in', () => {
+    const roots = ['/Users/me/code/blog', '/Users/me/code']
+    expect(inside('/Users/me/code/blog/_posts', roots, H)).toBe('blog')
+    expect(inside('/Users/me/code/blog', roots, H)).toBeNull()
+    expect(inside('/etc', roots, H)).toBeNull()
+    expect(rootOf('/Users/me/code/blogger', ['/Users/me/code/blog'])).toBeNull()
+  })
+  it('shorten the home folder, long text and time', () => {
+    expect(tilde('/Users/me/x', H)).toBe('~/x')
+    expect(tilde('/Users/me', H)).toBe('~')
+    expect(tilde('/Users/mel', H)).toBe('/Users/mel')
+    expect(cut('a  b\nc')).toBe('a b c')
+    expect(cut('x'.repeat(40), 10)).toBe('xxxxxxxxx…')
+    expect([20_000, 5 * 60_000, 62 * 60_000, 120 * 60_000, 50 * 3_600_000].map(ago)).toEqual(['now', '5m', '1h 2m', '2h', '2d'])
+  })
+})
+
+describe('the folder tree', () => {
+  it('puts folders first, counts numbers properly and hides what VS Code hides', () => {
+    const list = ['b.txt', '.git', 'File10', 'file2', '.env', '.DS_Store'].map((name) => ({ name, dir: name === '.git' })).concat({ name: 'src', dir: true }, { name: 'Docs', dir: true })
+    expect(arrange(list).map((e) => e.name)).toEqual(['Docs', 'src', '.env', 'b.txt', 'file2', 'File10'])
+  })
+  it('refuses names that cannot work', () => {
+    const here = [{ name: 'Readme.md', dir: false }]
+    expect(badName('', here)).toBeTruthy()
+    expect(badName('../x', here)).toBeTruthy()
+    expect(badName('/x', here)).toBeTruthy()
+    expect(badName('a//b', here)).toBeTruthy()
+    expect(badName('readme.md', here)).toContain('already exists')
+    expect(badName('x'.repeat(256), here)).toBeTruthy()
+    expect(badName('new.md', here)).toBeNull()
+    expect(badName('deep/er/new.md', here)).toBeNull()
+  })
+  it('lights the line of the folder holding the selection', () => {
+    expect(litFolder('/a/b', true, true)).toBe('/a/b')
+    expect(litFolder('/a/b', true, false)).toBe('/a')
+    expect(litFolder('/a/b.txt', false, false)).toBe('/a')
+    expect(litFolder(null, false, false)).toBeNull()
+  })
+  it('handles paths and icons', () => {
+    expect(join('/', 'a')).toBe('/a')
+    expect(join('/a', 'b')).toBe('/a/b')
+    expect(parent('/a/b')).toBe('/a')
+    expect(parent('/a')).toBe('/')
+    expect(baseName('/a/b.c')).toBe('b.c')
+    expect(['.env', 'package.json', 'a.svg', 'x.csv', 'a.py', 'notes.md', 'Dockerfile'].map(iconFor)).toEqual(['gear', 'gear', 'pic', 'grid', 'code', 'text', 'gear'])
+  })
+})
+
+describe('paths dropped on a terminal', () => {
+  it('are escaped the way a person would type them', () => {
+    expect(shellPath('/a/b c/é (1)&.png')).toBe('/a/b\\ c/é\\ \\(1\\)\\&.png')
+    expect(shellPath("/it's")).toBe("/it\\'s")
+    expect(shellPath('/a\nb')).toBe("$'/a\\nb'")
+    expect(shellPaths(['/a', '/b c'])).toBe('/a /b\\ c ')
+  })
+  it('and first messages stay one argument', () => {
+    expect(shellArg("it's $HOME")).toBe(`'it'\\''s $HOME'`)
+    expect(claudeLine('  ')).toBe('claude')
+    expect(claudeLine('fix `it`')).toBe("claude 'fix `it`'")
+    expect(claudeLine("one\ntwo's")).toBe("claude $'one\\ntwo\\'s'")
+  })
+})
+
+describe('saved state', () => {
+  it('survives a round trip', () => {
+    const s = freshState()
+    s.roots = ['/a']
+    s.desk.cols = [['x'], ['y']]
+    s.desk.bg = ['z']
+    s.terms.x = { cwd: '/a', shell: 'zsh', task: 'fix it' }
+    s.window = { x: 5, y: 6, width: 1500, height: 950, full: true }
+    s.side = null
+    expect(readState(JSON.parse(JSON.stringify(s)))).toEqual(s)
+  })
+  it('keeps what makes sense from a damaged file', () => {
+    expect(readState(null)).toEqual(freshState())
+    expect(readState('nonsense')).toEqual(freshState())
+    const s = readState({ roots: ['/a', 5, '/a', 'relative'], side: 'what', settings: { fontSize: 999, optionIsMeta: 'yes' }, window: { width: 3 }, desk: { cols: ['x', ['a', 2]], split: { x: 9 } }, terms: { a: { cwd: '/x' }, b: 7 } })
+    expect(s.roots).toEqual(['/a'])
+    expect(s.side).toBe('terms')
+    expect(s.settings).toEqual({ fontSize: 28, shell: '', optionIsMeta: true })
+    expect(s.window.width).toBe(1100)
+    expect(s.desk.cols).toEqual([['a']])
+    expect(s.desk.split.x).toBe(0.8)
+    expect(s.terms).toEqual({ a: { cwd: '/x', shell: '' } })
+  })
+  it('says plainly that nothing was run again', () => {
+    expect(restartedLine(new Date(2026, 11, 28, 14, 5))).toMatch(/Restarted Dec 28, 2:05.PM\. Nothing was run again\./)
+  })
+})
+
+describe('shortcuts', () => {
+  const key = (code: string, o: Partial<Key> = {}): Key => ({ code, meta: false, ctrl: false, alt: false, shift: false, ...o })
+  it('are found with Command', () => {
+    expect(commandFor(key('KeyB', { meta: true }))).toBe('side')
+    expect(commandFor(key('KeyB', { meta: true, shift: true }))).toBe('background')
+    expect(commandFor(key('Backquote', { ctrl: true, shift: true }))).toBe('new-here')
+    expect(commandFor(key('Equal', { meta: true, shift: true }))).toBe('bigger')
+  })
+  it('never take a key that belongs to the terminal', () => {
+    for (const code of ['KeyB', 'KeyJ', 'Backslash', 'KeyC', 'KeyK', 'Digit1', 'Escape', 'Backquote', 'KeyE', 'KeyW']) {
+      expect(commandFor(key(code))).toBeNull()
+      expect(commandFor(key(code, { ctrl: true }))).toBeNull()
+      expect(commandFor(key(code, { alt: true }))).toBeNull()
+      expect(commandFor(key(code, { shift: true }))).toBeNull()
+    }
+    expect(commandFor(key('Escape', { meta: true }))).toBeNull()
+    expect(commandFor(key('KeyB', { meta: true, ctrl: true }))).toBeNull()
+  })
+  it('do not clash with each other', () => {
+    const seen = new Set(Object.values(SHORTCUTS).map((s) => s.show))
+    expect(seen.size).toBe(Object.keys(SHORTCUTS).length)
+    for (const [name, s] of Object.entries(SHORTCUTS)) expect(commandFor(key(s.code, { meta: !s.ctrl, ctrl: !!s.ctrl, shift: !!s.shift }))).toBe(name as Command)
+  })
+})

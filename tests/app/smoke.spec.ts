@@ -1,0 +1,15 @@
+import { expect, test } from './kit'
+test('opens, and a shell works', async ({ app }) => {
+  app.save({ roots: [app.dir('importer'), app.dir('storefront')], open: [app.dir('importer')] })
+  await app.open({ width: 1440, height: 900 })
+  const a = await app.shell(app.dir('importer'))
+  await app.run(a, 'echo hello from letfly')
+  await expect.poll(() => app.text(a)).toContain('\nhello from letfly')
+  await app.shell(app.dir('storefront'))
+  const c = await app.shell(app.dir('blog'))
+  await app.run(c, 'sleep 30')
+  await app.shell(app.home)
+  await app.shell(app.dir('storefront/src'))
+  await app.page.waitForTimeout(500)
+  await app.page.screenshot({ path: 'test-results/smoke.png' })
+})

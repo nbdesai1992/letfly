@@ -52,6 +52,8 @@ export class Hosts {
   private starting: Promise<HostClient> | null = null
   onMessage: (m: FromHost) => void = () => {}
   onData: (id: string, bytes: Uint8Array) => void = () => {}
+  /** Called for every host as it joins, old or new. */
+  onJoin: (c: HostClient) => void = () => {}
   /** A host died and took these terminals with it. */
   onLost: (ids: string[]) => void = () => {}
 
@@ -109,6 +111,7 @@ export class Hosts {
     this.clients.set(c.record.hostId, c)
     for (const id of c.terms.keys()) this.owner.set(id, c)
     c.onData = (id, bytes) => this.onData(id, bytes)
+    this.onJoin(c)
     c.onMessage = (m) => {
       if (m.t === 'exit') this.owner.delete(m.id)
       this.onMessage(m)

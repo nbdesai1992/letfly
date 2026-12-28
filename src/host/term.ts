@@ -3,6 +3,7 @@ import { hostname } from 'node:os'
 import * as pty from 'node-pty'
 import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
 import type { CommandRecord, CreateOptions, TermInfo } from '../core/protocol'
 import { parse133, parse633, parse7, type Mark } from '../core/shellmarks'
 import { processCwd } from '../mac/cwd'
@@ -68,6 +69,9 @@ export class HostTerm implements Feedable {
     this.launch = opts.launch
     this.screen = new Terminal({ cols, rows, scrollback: SCROLLBACK, allowProposedApi: true })
     this.screen.loadAddon(this.serializer as never)
+    // Both sides must agree on how wide an emoji is, or lines drift apart.
+    this.screen.loadAddon(new Unicode11Addon() as never)
+    this.screen.unicode.activeVersion = '11'
     this.listen()
     if (opts.restore) this.screen.write(opts.restore)
 

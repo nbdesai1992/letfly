@@ -1,20 +1,222 @@
-import { app, BrowserWindow, Notification } from 'electron'
-import { Hosts, sourceOf } from './hosts'
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, systemPreferences } from 'electron'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { writeFileSync } from 'node:fs'
+import { BRAND } from '../brand'
+import type { AppEvent } from '../core/bridge'
+import type { Command } from '../core/keys'
+import type { ToHost } from '../core/protocol'
+import { MIN_HEIGHT, MIN_WIDTH, readState, restartedLine, type AppState } from '../core/state'
+import { list, make, openOutside, Watch } from './files'
+import { Hosts, sourceOf } from './hosts'
+import { buildMenu } from './menu'
+import { Store } from './store'
+
+const TEST = !!process.env.LETFLY_TEST
 if (process.env.LETFLY_DATA) app.setPath('userData', process.env.LETFLY_DATA)
-void app.whenReady().then(async () => {
-  const dir = app.getPath('userData')
-  const hosts = new Hosts(dir, sourceOf(app.getAppPath(), process.execPath, app.isPackaged, app.getVersion()))
-  const terms = await hosts.adopt()
-  if (!terms.length) await hosts.create({ id: 'one', cwd: process.env.HOME!, cols: 100, rows: 30 })
-  writeFileSync(join(dir, 'proof.json'), JSON.stringify({ terms: hosts.terms, packaged: app.isPackaged, exe: process.execPath }))
-  new BrowserWindow({ width: 500, height: 300 })
-  if (process.env.LETFLY_NOTE) {
-    const n = new Notification({ title: 'Letfly test', body: 'Checking whether notifications work.' })
-    n.on('show', () => writeFileSync(join(dir, 'note.txt'), 'shown'))
-    n.on('failed', (_e, err) => writeFileSync(join(dir, 'note.txt'), 'failed: ' + err))
-    n.show()
+app.setName(BRAND.name)
+
+// A second launch brings the first one forward.
+if (!app.requestSingleInstanceLock()) app.exit(0)
+
+const home = process.env.HOME || homedir()
+const data = app.getPath('userData')
+const store = new Store(data)
+const hosts = new Hosts(data, sourceOf(app.getAppPath(), process.execPath, app.isPackaged, app.getVersion()))
+let win: BrowserWindow | null = null
+
+const tell = (e: AppEvent): void => {
+  if (win && !win.isDestroyed()) win.webContents.send('event', e)
+}
+const watcher = new Watch((dir) => tell({ t: 'files', dir }))
+
+hosts.onData = (id, bytes) => {
+  if (win && !win.isDestroyed()) win.webContents.send('data', id, bytes)
+}
+hosts.onMessage = (m) => {
+  if (m.t === 'info') {
+    if (m.patch.cwd !== undefined) remember(m.id, { cwd: m.patch.cwd })
+    tell(m)
+  } else if (m.t === 'exit') {
+    forget([m.id])
+    tell(m)
+  } else if (m.t === 'snapshot' || m.t === 'bell') tell(m)
+}
+hosts.onJoin = (h) => {
+  if (colors) h.send({ t: 'theme', ...colors })
+}
+hosts.onLost = (ids) => {
+  forget(ids)
+  tell({ t: 'lost', ids })
+}
+
+function remember(id: string, patch: { cwd?: string; shell?: string; task?: string }): void {
+  const old = store.state.terms[id] ?? { cwd: home, shell: '' }
+  store.set({ terms: { ...store.state.terms, [id]: { ...old, ...patch } } })
+}
+function forget(ids: string[]): void {
+  const terms = { ...store.state.terms }
+  for (const id of ids) delete terms[id]
+  store.set({ terms })
+}
+
+const shells = (): string[] => {
+  try {
+    return readFileSync('/etc/shells', 'utf8').split('\n').filter((l) => l.startsWith('/') && /\/(zsh|bash|fish)$/.test(l) && existsSync(l))
+  } catch {
+    return ['/bin/zsh']
   }
+}
+
+/**
+ * Terminals that were open last time but have no shell any more, because the
+ * Mac restarted, come back in their folders with their old text above.
+ */
+async function bringBack(): Promise<void> {
+  const live = new Set(hosts.terms.map((t) => t.id))
+  for (const [id, t] of Object.entries(store.state.terms)) {
+    if (live.has(id)) continue
+    const file = join(data, 'screens', `${id}.txt`)
+    const old = existsSync(file) ? readFileSync(file, 'utf8') : ''
+    await hosts
+      .create({ id, cwd: t.cwd, cols: 100, rows: 30, shell: store.state.settings.shell || undefined, restore: old + restartedLine(new Date()) })
+      .catch(() => forget([id]))
+  }
+}
+
+// ------------------------------------------------------------------ what the interface may ask
+
+ipcMain.handle('start', async () => {
+  for (const t of hosts.terms) if (!store.state.terms[t.id]) remember(t.id, { cwd: t.cwd, shell: t.shell })
+  return { state: store.state, terms: hosts.terms, home, shells: shells(), test: TEST }
 })
-app.on('window-all-closed', () => app.quit())
+ipcMain.on('save', (_e, patch: Partial<AppState>) => {
+  // Read it the way a file would be read, so a mistake in the interface cannot be saved.
+  const clean = readState({ ...store.state, ...patch })
+  store.set({ roots: clean.roots, open: clean.open, side: clean.side, desk: clean.desk, settings: clean.settings, terms: { ...clean.terms } })
+})
+ipcMain.handle('create', async (_e, o: { id: string; cwd: string; launch?: string }) => {
+  const info = await hosts.create({ id: o.id, cwd: o.cwd, launch: o.launch, cols: 100, rows: 30, shell: store.state.settings.shell || undefined })
+  remember(info.id, { cwd: info.cwd, shell: info.shell })
+  return info
+})
+ipcMain.on('host', (_e, m: Extract<ToHost, { id: string }>) => hosts.of(m.id)?.send(m))
+ipcMain.handle('commands', (_e, id: string) => hosts.of(id)?.commands(id) ?? [])
+let colors: { fg: string; bg: string; cursor: string } | null = null
+ipcMain.on('theme', (_e, c: { fg: string; bg: string; cursor: string }) => {
+  colors = c
+  hosts.each((h) => h.send({ t: 'theme', ...c }))
+})
+ipcMain.handle('list', (_e, dir: string) => list(dir))
+ipcMain.on('watch', (_e, dirs: string[]) => watcher.set(dirs))
+ipcMain.handle('make', (_e, dir: string, name: string, folder: boolean) => make(dir, name, folder))
+ipcMain.on('open-outside', (_e, p: string) => void openOutside(p))
+ipcMain.on('open-link', (_e, url: string) => {
+  if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
+})
+ipcMain.handle('pick-folder', async () => {
+  if (TEST && process.env.LETFLY_TEST_PICK) return process.env.LETFLY_TEST_PICK.split('|')
+  if (!win) return []
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'multiSelections', 'createDirectory'], buttonLabel: 'Add', message: 'Add folders to your workspace' })
+  return r.canceled ? [] : r.filePaths
+})
+ipcMain.handle('full', () => win?.isFullScreen() ?? false)
+
+// ------------------------------------------------------------------ the window
+
+function openWindow(): void {
+  if (win) {
+    win.show()
+    return
+  }
+  const w = store.state.window
+  const seen = w.x !== undefined && w.y !== undefined && screen.getAllDisplays().some((d) => w.x! < d.bounds.x + d.bounds.width - 80 && w.x! + w.width > d.bounds.x + 80 && w.y! >= d.bounds.y - 10 && w.y! < d.bounds.y + d.bounds.height - 60)
+  win = new BrowserWindow({
+    width: w.width,
+    height: w.height,
+    ...(seen ? { x: w.x, y: w.y } : {}),
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
+    title: BRAND.name,
+    titleBarStyle: 'hidden',
+    trafficLightPosition: { x: 13, y: 14 },
+    backgroundColor: '#1f1f1d',
+    show: false,
+    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: !TEST }
+  })
+  if (w.full) win.setFullScreen(true)
+  const note = (): void => {
+    if (!win || win.isMinimized()) return
+    store.set({ window: { ...win.getNormalBounds(), ...(win.isFullScreen() ? { full: true } : {}) } })
+  }
+  win.on('resize', note)
+  win.on('move', note)
+  win.on('enter-full-screen', () => (note(), tell({ t: 'full', on: true })))
+  win.on('leave-full-screen', () => (note(), tell({ t: 'full', on: false })))
+  win.once('ready-to-show', () => {
+    if (!process.env.LETFLY_TEST_HIDE) return win?.show()
+    // Tests draw for real, but not in front of whoever is using this Mac.
+    win?.setOpacity(0)
+    win?.setIgnoreMouseEvents(true)
+    win?.showInactive()
+  })
+  win.on('closed', () => {
+    win = null
+    for (const t of hosts.terms) hosts.of(t.id)?.send({ t: 'detach', id: t.id })
+    watcher.set([])
+  })
+  // The interface never navigates anywhere and never opens windows of its own.
+  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  const dev = process.env.ELECTRON_RENDERER_URL
+  if (dev && !app.isPackaged) void win.loadURL(dev)
+  else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+}
+
+async function quitAll(): Promise<void> {
+  const n = hosts.terms.length
+  if (n) {
+    const busy = hosts.terms.filter((t) => t.running).length
+    const r = await dialog.showMessageBox({
+      type: 'warning',
+      message: `Close ${n === 1 ? 'the terminal' : `all ${n} terminals`} and quit?`,
+      detail: busy ? `${busy === 1 ? 'One is' : `${busy} are`} still running something, which will stop.` : 'They will not come back when you reopen the app.',
+      buttons: ['Close and Quit', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1
+    })
+    if (r.response !== 0) return
+    for (const t of hosts.terms) hosts.of(t.id)?.send({ t: 'close', id: t.id })
+    for (let i = 0; i < 100 && hosts.terms.length; i++) await new Promise((r) => setTimeout(r, 20))
+  }
+  app.quit()
+}
+
+app.on('second-instance', () => {
+  openWindow()
+  win?.focus()
+})
+app.on('activate', openWindow)
+app.on('window-all-closed', () => {
+  // Like other Mac apps, closing the window is not quitting.
+  if (TEST) app.quit()
+})
+app.on('before-quit', () => {
+  store.flush()
+  watcher.stop()
+  hosts.disconnect()
+})
+
+if (process.env.LETFLY_TEST_HIDE) app.dock?.hide()
+
+void app.whenReady().then(async () => {
+  // Holding a key repeats it in a terminal. The accent popup would get in the way.
+  systemPreferences.setUserDefault('ApplePressAndHoldEnabled', 'boolean', false)
+  Menu.setApplicationMenu(buildMenu((command: Command) => {
+    if (!win) openWindow()
+    tell({ t: 'command', command })
+  }, () => void quitAll()))
+  await hosts.adopt()
+  await bringBack()
+  openWindow()
+})

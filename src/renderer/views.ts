@@ -1,0 +1,221 @@
+import { Terminal, type ITheme } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { WebLinksAddon } from '@xterm/addon-web-links'
+import { WebglAddon } from '@xterm/addon-webgl'
+import { deskIds, look, onDesk as isOnDesk, visibleIds } from '../core/desk'
+import { shellPaths } from '../core/paste'
+import { app, get, onDesk, set } from './store'
+
+export const theme: ITheme = {
+  background: '#161614', foreground: '#dcd9d1', cursor: '#e6e2d8', cursorAccent: '#161614', selectionBackground: '#4a4a44', selectionInactiveBackground: '#383833',
+  black: '#1f1f1d', red: '#f07a63', green: '#8cc084', yellow: '#e2b968', blue: '#7aa7f0', magenta: '#c79be0', cyan: '#74c3c0', white: '#dcd9d1',
+  brightBlack: '#8f8b82', brightRed: '#ff9b86', brightGreen: '#a9d6a1', brightYellow: '#f2d18d', brightBlue: '#a0c2fa', brightMagenta: '#dcb9ef', brightCyan: '#98dbd8', brightWhite: '#ffffff'
+}
+
+/**
+ * The host answers programs' questions about the terminal, whether or not a
+ * window is open. If this copy answered as well, the second answer would be
+ * typed into the program.
+ */
+function stayQuiet(t: Terminal): void {
+  const p = t.parser
+  const yes = (): boolean => true
+  for (const id of [{ final: 'c' }, { prefix: '>', final: 'c' }, { prefix: '=', final: 'c' }, { final: 'n' }, { prefix: '?', final: 'n' }, { prefix: '>', final: 'q' }, { prefix: '?', final: 'u' }, { final: 't' }])
+    p.registerCsiHandler(id, yes)
+  p.registerCsiHandler({ intermediates: '$', final: 'p' }, yes)
+  p.registerCsiHandler({ prefix: '?', intermediates: '$', final: 'p' }, yes)
+  p.registerDcsHandler({ intermediates: '$', final: 'q' }, yes)
+  p.registerDcsHandler({ intermediates: '+', final: 'q' }, yes)
+  for (const code of [4, 10, 11, 12]) p.registerOscHandler(code, (s) => s.split(';').includes('?'))
+}
+
+/** One terminal on screen. It lives outside React, so moving it between panes never redraws it from nothing. */
+export class View {
+  readonly root = document.createElement('div')
+  readonly term: Terminal
+  readonly search = new SearchAddon()
+  private fit = new FitAddon()
+  private gl: WebglAddon | null = null
+  private opened = false
+  private loaded = false
+  private watcher = new ResizeObserver(() => this.soon())
+  private due = 0
+  private sent = ''
+
+  constructor(readonly id: string) {
+    this.root.className = 'view'
+    const s = get().settings
+    const t = get().terms[id]
+    this.term = new Terminal({
+      cols: t?.cols ?? 100, rows: t?.rows ?? 30, scrollback: 10_000, allowProposedApi: true, theme, cursorBlink: false,
+      fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace', fontSize: s.fontSize, lineHeight: 1.25, macOptionIsMeta: s.optionIsMeta,
+      macOptionClickForcesSelection: true, rightClickSelectsWord: false, smoothScrollDuration: 0, scrollOnUserInput: true,
+      linkHandler: { activate: (e, uri) => { if (e.metaKey) app.openLink(uri) }, allowNonHttpProtocols: false }
+    })
+    this.term.loadAddon(this.fit)
+    this.term.loadAddon(this.search)
+    this.term.loadAddon(new Unicode11Addon())
+    this.term.unicode.activeVersion = '11'
+    this.term.loadAddon(new WebLinksAddon((e, uri) => { if (e.metaKey) app.openLink(uri) }))
+    stayQuiet(this.term)
+    this.term.onData((d) => app.write(id, d))
+    this.term.onBinary((d) => app.write(id, d))
+    this.term.attachCustomKeyEventHandler((e) => {
+      // A new line without sending, which Claude Code and shells both understand.
+      if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.type === 'keydown') app.write(id, '\x1b\r')
+        e.preventDefault()
+        return false
+      }
+      return true
+    })
+    this.root.addEventListener('focusin', () => {
+      const d = get().desk
+      if (isOnDesk(d, id) && (d.focus !== id || d.peek)) set({ desk: look(d, id) })
+    })
+    // Before xterm sees it: a screenshot has no text, so tell the program to read the clipboard itself.
+    this.root.addEventListener('paste', (e) => {
+      const c = e.clipboardData
+      if (c && !c.getData('text/plain') && [...c.items].some((i) => i.type.startsWith('image/'))) {
+        e.preventDefault()
+        e.stopPropagation()
+        app.write(id, '\x16')
+      }
+    }, true)
+    this.root.addEventListener('dragover', (e) => {
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+      if (get().over !== id) set({ over: id })
+    })
+    this.root.addEventListener('dragleave', (e) => {
+      if (!this.root.contains(e.relatedTarget as Node | null)) set({ over: null })
+    })
+    this.root.addEventListener('drop', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      set({ over: null })
+      this.paths([...(e.dataTransfer?.files ?? [])].map((f) => app.pathOf(f)).filter(Boolean))
+    })
+    app.attach(id)
+  }
+
+  /** Files always become paths. They are never opened, whatever they are. */
+  paths(list: string[]): void {
+    if (!list.length) return
+    this.term.paste(shellPaths(list))
+    this.focus()
+  }
+
+  mount(into: HTMLElement): void {
+    if (this.root.parentElement !== into) into.append(this.root)
+    if (!this.opened) {
+      this.opened = true
+      this.term.open(this.root)
+      try {
+        this.gl = new WebglAddon()
+        this.gl.onContextLoss(() => {
+          this.gl?.dispose()
+          this.gl = null
+        })
+        this.term.loadAddon(this.gl)
+      } catch {
+        this.gl = null
+      }
+    }
+    this.watcher.observe(this.root)
+    this.size()
+  }
+
+  unmount(from: HTMLElement): void {
+    if (this.root.parentElement === from) {
+      this.watcher.unobserve(this.root)
+      this.root.remove()
+    }
+  }
+
+  private soon(): void {
+    if (!this.due) this.due = requestAnimationFrame(() => ((this.due = 0), this.size()))
+  }
+
+  size(): void {
+    if (!this.loaded || !this.root.isConnected || this.root.clientWidth < 40 || this.root.clientHeight < 20) return
+    const d = this.fit.proposeDimensions()
+    if (!d || !Number.isFinite(d.cols) || !Number.isFinite(d.rows)) return
+    if (d.cols !== this.term.cols || d.rows !== this.term.rows) this.term.resize(d.cols, d.rows)
+    const key = `${d.cols}x${d.rows}`
+    if (key !== this.sent) {
+      this.sent = key
+      app.resize(this.id, d.cols, d.rows)
+    }
+  }
+
+  snapshot(cols: number, rows: number, data: string): void {
+    this.term.reset()
+    this.term.resize(cols, rows)
+    this.term.write(data, () => {
+      this.loaded = true
+      this.sent = `${cols}x${rows}`
+      this.size()
+      this.term.scrollToBottom()
+    })
+  }
+
+  data(bytes: Uint8Array): void {
+    this.term.write(bytes, () => app.ack(this.id, bytes.length))
+  }
+
+  focus(): void {
+    this.term.focus()
+  }
+
+  apply(): void {
+    const s = get().settings
+    if (this.term.options.fontSize !== s.fontSize) {
+      this.term.options.fontSize = s.fontSize
+      this.soon()
+    }
+    this.term.options.macOptionIsMeta = s.optionIsMeta
+  }
+
+  text(): string {
+    const b = this.term.buffer.active
+    return Array.from({ length: b.length }, (_, i) => b.getLine(i)?.translateToString(true) ?? '').join('\n').trimEnd()
+  }
+
+  dispose(): void {
+    app.detach(this.id)
+    this.watcher.disconnect()
+    cancelAnimationFrame(this.due)
+    this.root.remove()
+    this.gl?.dispose()
+    this.term.dispose()
+  }
+}
+
+export const views = new Map<string, View>()
+
+/** Only terminals on screen are drawn. Others keep running in the host and are redrawn when they return. */
+export function syncViews(): void {
+  const s = get()
+  if (!s.ready) return
+  const want = new Set(visibleIds(s.desk).filter((id) => s.terms[id]))
+  for (const [id, v] of views)
+    if (!want.has(id)) {
+      v.dispose()
+      views.delete(id)
+    }
+  for (const id of want) if (!views.has(id)) views.set(id, new View(id))
+}
+
+export function startViews(): void {
+  app.theme({ fg: theme.foreground!, bg: theme.background!, cursor: theme.cursor! })
+  app.onData((id, bytes) => views.get(id)?.data(bytes))
+  app.on((e) => {
+    if (e.t === 'snapshot') views.get(e.id)?.snapshot(e.cols, e.rows, e.data)
+  })
+  onDesk(syncViews)
+}
+
+export const deskOrder = (): string[] => deskIds(get().desk)

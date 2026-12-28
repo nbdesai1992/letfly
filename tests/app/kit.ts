@@ -1,0 +1,162 @@
+import { _electron, test as base, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { execSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import type { State } from '../../src/renderer/store'
+
+const root = resolve(import.meta.dirname, '../..')
+/** Set LETFLY_APP to a packaged app to run the same tests against it. */
+const packaged = process.env.LETFLY_APP
+
+/** A made-up home with a few projects, so the app has real folders to work with. */
+export function makeHome(): string {
+  const home = realpathSync(mkdtempSync('/tmp/lh-'))
+  const put = (p: string, text = '') => {
+    mkdirSync(join(home, p, '..'), { recursive: true })
+    writeFileSync(join(home, p), text)
+  }
+  put('.zshrc', 'PS1="%1~ > "\nunsetopt PROMPT_SP\n')
+  put('code/importer/importer/schedule.py', 'ZONE = "UTC"\n')
+  put('code/importer/tests/test_schedule.py', 'def test(): pass\n')
+  put('code/importer/.env', 'DATABASE_URL=postgres://localhost/importer\nAPI_TOKEN=sample-value-only\n')
+  put('code/importer/pyproject.toml', '[project]\nname = "importer"\n')
+  put('code/storefront/src/pages/pricing.tsx', 'export {}\n')
+  put('code/storefront/src/styles.css', '')
+  put('code/storefront/drafts/pricing-copy.html', '<h1>Pricing</h1>\n')
+  put('code/storefront/notes/what-customers-ask.md', '# What customers ask\n')
+  put('code/storefront/package.json', '{}\n')
+  put('code/blog/_posts/hello.md', '# Hello\n')
+  put('code/blog/_posts/why-i-write.md', '# Why\n')
+  put('code/blog/assets/photo.jpg', '')
+  put('code/blog/Gemfile', '')
+  return home
+}
+
+export class App {
+  electron!: ElectronApplication
+  page!: Page
+  readonly errors: string[] = []
+  constructor(
+    readonly home = makeHome(),
+    readonly data = mkdtempSync('/tmp/lf-'),
+    private extra: Record<string, string> = {}
+  ) {
+    if (home === homedir()) throw new Error('a test tried to use the real home folder')
+  }
+
+  dir = (p: string): string => join(this.home, 'code', p)
+
+  /** Start from a known state, written the way the app would have saved it. */
+  save(state: Record<string, unknown>): this {
+    writeFileSync(join(this.data, 'state.json'), JSON.stringify({ v: 1, ...state }))
+    return this
+  }
+
+  async open(size?: { width: number; height: number }): Promise<this> {
+    const env: Record<string, string> = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', USER: process.env.USER ?? 'me', LOGNAME: process.env.USER ?? 'me', TMPDIR: process.env.TMPDIR ?? '/tmp', HOME: this.home, LETFLY_DATA: this.data, LETFLY_TEST: '1', LETFLY_TEST_HIDE: '1', ...this.extra }
+    this.electron = await _electron.launch({
+      executablePath: packaged ? join(packaged, 'Contents/MacOS/Letfly') : (createRequire(import.meta.url)('electron') as unknown as string),
+      args: packaged ? [] : [root],
+      env
+    })
+    this.page = await this.electron.firstWindow()
+    this.page.on('pageerror', (e) => this.errors.push(e.message))
+    this.page.on('console', (m) => m.type() === 'error' && this.errors.push(m.text()))
+    if (size) await this.size(size.width, size.height)
+    await this.page.waitForFunction(() => 'lf' in window)
+    await this.page.waitForSelector('#win')
+    return this
+  }
+
+  async size(width: number, height: number): Promise<void> {
+    await this.electron.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!), [width, height])
+  }
+
+  state<T>(fn: (s: State) => T): Promise<T> {
+    return this.page.evaluate(`(${fn.toString()})(window.lf.get())`) as Promise<T>
+  }
+
+  /** Columns as "a/b | c". */
+  desk(): Promise<string> {
+    return this.page.evaluate(() => [...document.querySelectorAll('#stage .col')].map((c) => [...c.querySelectorAll<HTMLElement>('.pane')].map((p) => p.dataset.pane).join('/')).join(' | '))
+  }
+
+  bg(): Promise<string[]> {
+    return this.page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-sec=bg] .row')].map((r) => r.dataset.id!))
+  }
+
+  text(id: string): Promise<string> {
+    return this.page.evaluate((i) => (window as any).lf.text(i) ?? '', id)
+  }
+
+  async shell(cwd: string, on: 'desk' | 'bg' = 'desk'): Promise<string> {
+    const before = new Set(await this.state((s) => Object.keys(s.terms)))
+    await this.page.evaluate((c) => (window as any).lf.newTerminal({ cwd: c }), cwd)
+    const id = (await this.state((s) => Object.keys(s.terms))).find((x) => !before.has(x))!
+    await expect.poll(() => this.page.evaluate((i) => (window as any).lf.get().terms[i]?.ready, id)).toBe(true)
+    if (on === 'bg') await this.page.evaluate((i) => (window as any).lf.toBackground(i), id)
+    return id
+  }
+
+  async type(id: string, text: string): Promise<void> {
+    await this.page.locator(`.pane[data-pane="${id}"] .xterm-helper-textarea`).focus()
+    await this.page.keyboard.type(text)
+  }
+
+  async run(id: string, cmd: string): Promise<void> {
+    await this.type(id, cmd)
+    await this.page.keyboard.press('Enter')
+  }
+
+  /** Drag from one element to a point inside another, given as fractions. */
+  async drag(from: string, to: string, fx = 0.5, fy = 0.5, during?: () => Promise<void>): Promise<void> {
+    const a = (await this.page.locator(from).first().boundingBox())!
+    const m = this.page.mouse
+    await m.move(a.x + Math.min(60, a.width * 0.4), a.y + a.height / 2)
+    await m.down()
+    await m.move(a.x + Math.min(60, a.width * 0.4) + 8, a.y + a.height / 2 + 8, { steps: 2 })
+    const b = (await this.page.locator(to).first().boundingBox())!
+    await m.move(b.x + b.width * fx, b.y + b.height * fy, { steps: 6 })
+    await during?.()
+    await m.up()
+    await this.page.waitForTimeout(40)
+  }
+
+  async quit(): Promise<void> {
+    await this.electron.close().catch(() => {})
+  }
+
+  hostPids(): number[] {
+    const dir = join(this.data, 'run')
+    if (!existsSync(dir)) return []
+    return readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')).pid as number)
+  }
+
+  async end(): Promise<void> {
+    await this.quit()
+    for (const pid of this.hostPids()) {
+      // Shells first, so nothing a test started is left behind.
+      const kids = execSync(`/bin/ps -axo pid=,ppid= | awk '$2==${pid}{print $1}'`, { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number)
+      for (const p of [...kids, pid]) {
+        try {
+          process.kill(p, p === pid ? 'SIGTERM' : 'SIGKILL')
+        } catch {}
+      }
+    }
+    await new Promise((r) => setTimeout(r, 60))
+    rmSync(this.data, { recursive: true, force: true })
+    rmSync(this.home, { recursive: true, force: true })
+  }
+}
+
+export const test = base.extend<{ app: App }>({
+  app: async ({}, use) => {
+    const app = new App()
+    await use(app)
+    await app.end()
+    expect(app.errors, 'errors in the window').toEqual([])
+  }
+})
+export { expect }

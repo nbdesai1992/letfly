@@ -1,1 +1,37 @@
-export {}
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { AppEvent, Bridge } from '../core/bridge'
+
+const bridge: Bridge = {
+  start: () => ipcRenderer.invoke('start'),
+  save: (p) => ipcRenderer.send('save', p),
+  create: (o) => ipcRenderer.invoke('create', o),
+  attach: (id) => ipcRenderer.send('host', { t: 'attach', id }),
+  detach: (id) => ipcRenderer.send('host', { t: 'detach', id }),
+  write: (id, data) => ipcRenderer.send('host', { t: 'write', id, data }),
+  resize: (id, cols, rows) => ipcRenderer.send('host', { t: 'resize', id, cols, rows }),
+  ack: (id, bytes) => ipcRenderer.send('host', { t: 'ack', id, bytes }),
+  closeTerm: (id) => ipcRenderer.send('host', { t: 'close', id }),
+  clearTerm: (id) => ipcRenderer.send('host', { t: 'clear', id }),
+  commands: (id) => ipcRenderer.invoke('commands', id),
+  theme: (c) => ipcRenderer.send('theme', c),
+  list: (dir) => ipcRenderer.invoke('list', dir),
+  watch: (dirs) => ipcRenderer.send('watch', dirs),
+  make: (dir, name, folder) => ipcRenderer.invoke('make', dir, name, folder),
+  openOutside: (p) => ipcRenderer.send('open-outside', p),
+  pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  openLink: (u) => ipcRenderer.send('open-link', u),
+  pathOf: (f) => webUtils.getPathForFile(f),
+  windowFull: () => ipcRenderer.invoke('full'),
+  on: (fn) => {
+    const h = (_: unknown, e: AppEvent) => fn(e)
+    ipcRenderer.on('event', h)
+    return () => ipcRenderer.off('event', h)
+  },
+  onData: (fn) => {
+    const h = (_: unknown, id: string, bytes: Uint8Array) => fn(id, bytes)
+    ipcRenderer.on('data', h)
+    return () => ipcRenderer.off('data', h)
+  }
+}
+
+contextBridge.exposeInMainWorld('letfly', bridge)
