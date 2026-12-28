@@ -219,9 +219,15 @@ export class HostTerm implements Feedable {
     } else if (m.kind === 'started') {
       const text = this.pendingText ?? ''
       this.pendingText = null
-      this.commands.push({ at: Date.now(), text, code: null, ms: null })
-      if (this.commands.length > 200) this.commands.shift()
-      this.set({ running: text || 'running' })
+      const open = this.commands.at(-1)
+      if (open && open.ms === null) {
+        // fish 4, and some people's own setup, announce commands too. It is the same command.
+        if (text) open.text = text
+      } else {
+        this.commands.push({ at: Date.now(), text, code: null, ms: null })
+        if (this.commands.length > 200) this.commands.shift()
+      }
+      this.set({ running: text || this.info.running || 'running' })
     } else if (m.kind === 'finished') {
       const last = this.commands.at(-1)
       if (last && last.ms === null) {
@@ -231,6 +237,9 @@ export class HostTerm implements Feedable {
       this.set({ running: null, last: this.info.running ?? this.info.last, lastCode: m.code })
     } else if (m.kind === 'prompt') {
       this.sawMarks = true
+      // A new prompt means whatever ran is over, even if nobody said so.
+      const open = this.commands.at(-1)
+      if (open && open.ms === null) open.ms = Date.now() - open.at
       this.set({ running: null, ready: true })
       if (this.launch !== undefined) {
         const cmd = this.launch

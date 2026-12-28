@@ -23,7 +23,7 @@ function run(name, cmd, args, { env = {}, read = () => '' } = {}) {
       } catch {}
       rows.push([name, good ? 'pass' : 'FAIL', text, `${((Date.now() - at) / 1000).toFixed(1)} s`])
       console.log(`${good ? 'pass' : 'FAIL'}  ${name}${text ? `: ${text}` : ''}`)
-      if (!good) console.log(out.split('\n').slice(-60).join('\n'))
+      if (!good) console.log([...new Set(out.split('\n').filter((l) => /✘|FAIL|Error:|expect\(/.test(l)))].slice(0, 30).join('\n'), '\n...\n', out.split('\n').slice(-40).join('\n'))
       ok(good)
     })
   })

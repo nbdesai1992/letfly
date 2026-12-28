@@ -64,6 +64,15 @@ for (const [name, shell] of shells) {
       expect((await rig.run(id, 'echo "a;b\\\\c" # done')).text).toContain('a;b')
     })
 
+    it('counts a command once when it is announced twice, and ends it at the next prompt', async () => {
+      const before = (await rig.hosts.of(id)!.commands(id)).length
+      await rig.run(id, `printf '\\033]133;C\\007\\033]133;C\\007'`)
+      await rig.run(id, 'true')
+      const list = await rig.hosts.of(id)!.commands(id)
+      expect(list).toHaveLength(before + 2)
+      expect(list.every((c) => c.ms !== null)).toBe(true)
+    })
+
     it('shows what is running, then that it stopped', async () => {
       rig.type(id, 'sleep 0.6\r')
       await until('running', () => rig.info(id).running === 'sleep 0.6')

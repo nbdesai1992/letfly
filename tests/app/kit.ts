@@ -62,6 +62,7 @@ export class App {
       args: this.at ? [] : [root],
       env
     })
+    opened.add(this)
     this.page = await this.electron.firstWindow()
     this.page.on('pageerror', (e) => this.errors.push(e.message))
     this.page.on('console', (m) => m.type() === 'error' && this.errors.push(m.text()))
@@ -132,10 +133,18 @@ export class App {
   hostPids(): number[] {
     const dir = join(this.data, 'run')
     if (!existsSync(dir)) return []
-    return readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')).pid as number)
+    return readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => {
+      try {
+        return [JSON.parse(readFileSync(join(dir, f), 'utf8')).pid as number]
+      } catch {
+        // A host that is leaving takes its record with it.
+        return []
+      }
+    })
   }
 
   async end(): Promise<void> {
+    opened.delete(this)
     await this.quit()
     for (const pid of this.hostPids()) {
       // Shells first, so nothing a test started is left behind.
@@ -152,7 +161,17 @@ export class App {
   }
 }
 
-export const test = base.extend<{ app: App }>({
+/** Apps a test opened for itself. They are closed even when the test fails. */
+const opened = new Set<App>()
+
+export const test = base.extend<{ app: App; tidy: void }>({
+  tidy: [
+    async ({}, use) => {
+      await use()
+      for (const a of opened) await a.end()
+    },
+    { auto: true }
+  ],
   app: async ({}, use) => {
     const app = new App()
     await use(app)
