@@ -24,7 +24,7 @@ function Row({ id, bg }: { id: string; bg?: boolean }) {
       <Mark t={t} />
       <div className="n">{name}</div>
       <div>
-        <span className="w">{st === 'work' ? ago(now - t.since) : t.shell}</span>
+        <span className="w">{st === 'work' ? ago(now - t.since) : 'shell'}</span>
         <button className="go" data-go={id} onClick={() => (bg ? toDesk(id) : toBackground(id))}>{bg ? 'Put on desk' : 'To background'}</button>
       </div>
       {(what || root) && <div className="s">{what || `in ${root}`}</div>}

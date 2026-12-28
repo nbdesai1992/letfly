@@ -1,4 +1,4 @@
-import { Menu, shell, type MenuItemConstructorOptions } from 'electron'
+import { Menu, type MenuItemConstructorOptions } from 'electron'
 import { BRAND } from '../brand'
 import { SHORTCUTS, type Command } from '../core/keys'
 
@@ -55,7 +55,6 @@ export function buildMenu(run: (c: Command) => void, quitAll: () => void): Menu 
         { role: 'togglefullscreen' }
       ]
     },
-    { role: 'windowMenu' },
-    { role: 'help', submenu: [{ label: `${BRAND.name} on GitHub`, click: () => void shell.openExternal(`https://github.com/${BRAND.repo}`) }] }
+    { role: 'windowMenu' }
   ])
 }

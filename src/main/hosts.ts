@@ -141,7 +141,7 @@ export class Hosts {
 
   /** Where copies are kept. Tests share one, so macOS checks it once. */
   private get copies(): string {
-    return process.env.LETFLY_TEST_COPIES ?? join(this.dataDir, 'hosts')
+    return process.env.LETFLY_TEST_COPIES || join(this.dataDir, 'hosts')
   }
 
   /** Copy ourselves aside, so replacing the app later cannot touch a running host. */
