@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, cut, folderName, inside, rootOf, tilde } from './names'
+import { ago, cut, folderName, inside, rootOf, tilde, under, type Named } from './names'
 import { arrange, badName, baseName, iconFor, join, litFolder, parent } from './tree'
 import { claudeLine, shellArg, shellPath, shellPaths } from './paste'
 import { freshState, readState, restartedLine } from './state'
@@ -129,5 +129,16 @@ describe('shortcuts', () => {
     const seen = new Set(Object.values(SHORTCUTS).map((s) => s.show))
     expect(seen.size).toBe(Object.keys(SHORTCUTS).length)
     for (const [name, s] of Object.entries(SHORTCUTS)) expect(commandFor(key(s.code, { meta: !s.ctrl, ctrl: !!s.ctrl, shift: !!s.shift }))).toBe(name as Command)
+  })
+})
+
+describe('two terminals in one folder', () => {
+  const t = (id: string, o: Partial<Named> = {}): Named => ({ id, cwd: '/w/blog', shell: 'zsh', running: null, last: null, createdAt: Number(id.slice(1)), ...o })
+  it('are told apart by what they run, were started for, or ran last', () => {
+    expect(under([t('t1', { running: 'npm run dev' }), t('t2', { task: 'Fix the typo', last: 'claude' }), t('t3', { last: 'git status' }), t('t4')])).toEqual({ t1: 'npm run dev', t2: 'Fix the typo', t3: 'git status', t4: 'zsh' })
+  })
+  it('are counted, oldest first, when nothing else differs', () => {
+    expect(under([t('t9'), t('t2'), t('t5', { cwd: '/w/blog/' })])).toEqual({ t2: 'zsh', t5: 'zsh (2)', t9: 'zsh (3)' })
+    expect(under([t('t1'), t('t2', { cwd: '/w/other' })])).toEqual({ t1: 'zsh', t2: 'zsh' })
   })
 })

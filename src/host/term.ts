@@ -90,6 +90,7 @@ export class HostTerm implements Feedable {
       cwd: opts.cwd,
       title: '',
       running: null,
+      last: null,
       lastCode: null,
       cols,
       rows,
@@ -227,7 +228,7 @@ export class HostTerm implements Feedable {
         last.code = m.code
         last.ms = Date.now() - last.at
       }
-      this.set({ running: null, lastCode: m.code })
+      this.set({ running: null, last: this.info.running ?? this.info.last, lastCode: m.code })
     } else if (m.kind === 'prompt') {
       this.sawMarks = true
       this.set({ running: null, ready: true })

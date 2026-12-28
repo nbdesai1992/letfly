@@ -287,7 +287,11 @@ export async function finishMaking(name: string): Promise<void> {
     const path = await app.make(m.dir, name, m.folder)
     set({ making: null, sel: { path, dir: m.folder }, flash: m.folder ? path : null })
     await load(m.dir)
-    if (parent(path) !== m.dir) for (let d = parent(path); d.length > m.dir.length; d = parent(d)) set({ open: [...new Set([...state.open, d])] }), await load(d)
+    if (parent(path) !== m.dir) 
+      for (let d = parent(path); d.length > m.dir.length; d = parent(d)) {
+        set({ open: [...new Set([...state.open, d])] })
+        await load(d)
+      }
     rewatch()
   } catch (e) {
     const text = e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : 'That did not work.'

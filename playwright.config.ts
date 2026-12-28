@@ -1,11 +1,12 @@
 import { defineConfig } from '@playwright/test'
 
+const limits = process.env.LETFLY_LIMITS
 export default defineConfig({
-  testDir: 'tests/app',
-  outputDir: 'test-results/app',
+  testDir: limits ? 'tests/limits' : 'tests/app',
+  outputDir: limits ? 'test-results/limits' : 'test-results/app',
   fullyParallel: true,
-  workers: 6,
-  timeout: 40_000,
+  workers: limits ? 1 : 6,
+  timeout: limits ? 90_000 : 40_000,
   expect: { timeout: 8_000 },
   reporter: [['list']],
   forbidOnly: true

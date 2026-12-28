@@ -1,15 +1,19 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isFull } from '../core/desk'
-import { inside, tilde } from '../core/names'
+import { inside, tilde, under } from '../core/names'
 import { I } from './icons'
-import { get, nameOf, newTerminal, hereOr, set, split, swapIn, toBackground, toDesk, use, type Term } from './store'
+import { get, nameOf, newTerminal, hereOr, set, split, swapIn, toBackground, toDesk, use, type State, type Term } from './store'
 import { views } from './views'
 
 export const busy = (t: Term): 'work' | 'idle' => (t.running ? 'work' : 'idle')
 export const Mark = ({ t }: { t: Term }) => <i className={`m ${busy(t)}`} data-mark={t.id} />
 
-/** The line under a terminal's name: what it is doing, in its own words. */
-export const doing = (t: Term): string => t.running ?? t.task ?? t.shell
+let made: { from: State['terms']; lines: Record<string, string> } | null = null
+/** The line under a terminal's name. Worked out once for all of them, whenever one changes. */
+export function doing(s: State, id: string): string {
+  if (made?.from !== s.terms) made = { from: s.terms, lines: under(Object.values(s.terms)) }
+  return made!.lines[id] ?? ''
+}
 
 function Screen({ id }: { id: string }) {
   const box = useRef<HTMLDivElement>(null)
@@ -65,9 +69,9 @@ function Pane({ id, over, grow }: { id: string; over?: boolean; grow: number }) 
   const root = use((s) => (s.terms[id] ? inside(s.terms[id]!.cwd, s.roots, s.home) : null))
   const finding = use((s) => s.find === id)
   const to = use((s) => (s.drag?.to?.kind === 'pane' && s.drag.to.target === id ? s.drag.to.edge : null))
+  const what = use((s) => doing(s, id))
   const swaps = use((s) => !!s.drag && s.desk.cols.some((c) => c.includes(s.drag!.id)))
   if (!t) return null
-  const what = doing(t)
   const says = { l: 'Put on the left', r: 'Put on the right', t: 'Put above', b: 'Put below', c: swaps ? 'Swap places' : `Swap in. ${nameOf(t.cwd)} goes to the background` }
   return (
     <article className={`pane${focused ? ' focus' : ''}`} data-pane={id} data-st={busy(t)} style={{ flexGrow: grow }}>

@@ -10,6 +10,7 @@ import { app, get, onDesk, set } from './store'
 
 export const theme: ITheme = {
   background: '#161614', foreground: '#dcd9d1', cursor: '#e6e2d8', cursorAccent: '#161614', selectionBackground: '#4a4a44', selectionInactiveBackground: '#383833',
+  scrollbarSliderBackground: '#ffffff1c', scrollbarSliderHoverBackground: '#ffffff33', scrollbarSliderActiveBackground: '#ffffff40', overviewRulerBorder: '#00000000',
   black: '#1f1f1d', red: '#f07a63', green: '#8cc084', yellow: '#e2b968', blue: '#7aa7f0', magenta: '#c79be0', cyan: '#74c3c0', white: '#dcd9d1',
   brightBlack: '#8f8b82', brightRed: '#ff9b86', brightGreen: '#a9d6a1', brightYellow: '#f2d18d', brightBlue: '#a0c2fa', brightMagenta: '#dcb9ef', brightCyan: '#98dbd8', brightWhite: '#ffffff'
 }
@@ -40,6 +41,7 @@ export class View {
   private gl: WebglAddon | null = null
   private opened = false
   private loaded = false
+  private gone = false
   private watcher = new ResizeObserver(() => this.soon())
   private due = 0
   private sent = ''
@@ -51,7 +53,7 @@ export class View {
     this.term = new Terminal({
       cols: t?.cols ?? 100, rows: t?.rows ?? 30, scrollback: 10_000, allowProposedApi: true, theme, cursorBlink: false,
       fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace', fontSize: s.fontSize, lineHeight: 1.25, macOptionIsMeta: s.optionIsMeta,
-      macOptionClickForcesSelection: true, rightClickSelectsWord: false, smoothScrollDuration: 0, scrollOnUserInput: true,
+      macOptionClickForcesSelection: true, rightClickSelectsWord: false, smoothScrollDuration: 0, overviewRuler: { width: 9 }, scrollOnUserInput: true,
       linkHandler: { activate: (e, uri) => { if (e.metaKey) app.openLink(uri) }, allowNonHttpProtocols: false }
     })
     this.term.loadAddon(this.fit)
@@ -140,7 +142,7 @@ export class View {
   }
 
   size(): void {
-    if (!this.loaded || !this.root.isConnected || this.root.clientWidth < 40 || this.root.clientHeight < 20) return
+    if (this.gone || !this.loaded || !this.root.isConnected || this.root.clientWidth < 40 || this.root.clientHeight < 20) return
     const d = this.fit.proposeDimensions()
     if (!d || !Number.isFinite(d.cols) || !Number.isFinite(d.rows)) return
     if (d.cols !== this.term.cols || d.rows !== this.term.rows) this.term.resize(d.cols, d.rows)
@@ -155,6 +157,7 @@ export class View {
     this.term.reset()
     this.term.resize(cols, rows)
     this.term.write(data, () => {
+      if (this.gone) return
       this.loaded = true
       this.sent = `${cols}x${rows}`
       this.size()
@@ -185,6 +188,8 @@ export class View {
   }
 
   dispose(): void {
+    // Text still being drawn finishes after this, and must find nothing to do.
+    this.gone = true
     app.detach(this.id)
     this.watcher.disconnect()
     cancelAnimationFrame(this.due)

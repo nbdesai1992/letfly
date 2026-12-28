@@ -11,11 +11,12 @@ function Row({ id, bg }: { id: string; bg?: boolean }) {
   const now = use((s) => s.now)
   const lift = use((s) => s.drag?.id === id)
   const root = use((s) => (s.terms[id] ? inside(s.terms[id]!.cwd, s.roots, s.home) : null))
+  const line2 = use((s) => doing(s, id))
   const line = use((s) => (s.drag?.to?.kind === 'bg' ? (s.drag.to.before === id ? 'before' : s.drag.to.after === id ? 'after' : '') : ''))
   if (!t) return null
   const st = busy(t)
   const name = nameOf(t.cwd)
-  const what = t.running ?? t.task ?? ''
+  const what = line2 === t.shell ? '' : line2
   return (
     <div className={`row${on ? ' on' : ''}${lift ? ' lift' : ''}${line ? ` ${line}` : ''}`} data-id={id} data-st={st} tabIndex={0} role="button"
       aria-label={`${name}${what ? `, ${what}` : ''}. ${st === 'work' ? 'Running' : 'Idle'}`}
@@ -94,11 +95,11 @@ export function Bar() {
   const dot = (id: string) => {
     const t: Term | undefined = terms[id]
     if (!t) return null
-    const label = `${nameOf(t.cwd)}, ${doing(t)}`
+    const label = `${nameOf(t.cwd)}, ${doing(get(), id)}`
     return <button key={id} data-open={id} className={(d.peek ?? d.focus) === id ? 'on' : ''} data-tt={label} aria-label={label} onClick={() => look(id)}><Mark t={t} /></button>
   }
   return (
-    <div className="bar" onDoubleClick={(e) => e.target === e.currentTarget && void get()}>
+    <div className="bar">
       <div className="lights" />
       <div className="seg" id="views" aria-label="View"><button data-view="term" aria-pressed="true">Terminals</button></div>
       <div className="strip" id="strip">

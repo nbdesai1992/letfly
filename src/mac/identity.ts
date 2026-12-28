@@ -15,7 +15,7 @@ export function sessionIdentity(env: NodeJS.ProcessEnv = process.env): string {
   try {
     const user = execFileSync('/usr/bin/id', ['-un'], { encoding: 'utf8' }).trim()
     const rows = execFileSync('/bin/ps', ['-axo', 'user=,pid=,lstart=,comm='], { encoding: 'utf8' }).split('\n')
-    const row = rows.find((r) => r.trim().startsWith(user) && /\/loginwindow$/.test(r.trim()))
+    const row = rows.find((r) => r.trim().startsWith(user) && r.trim().endsWith('/loginwindow'))
     if (row) login = row.trim().replace(/\s+/g, ' ')
   } catch {}
   return `${boot}|${login}`

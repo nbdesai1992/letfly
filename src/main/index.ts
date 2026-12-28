@@ -110,9 +110,12 @@ ipcMain.on('theme', (_e, c: { fg: string; bg: string; cursor: string }) => {
 ipcMain.handle('list', (_e, dir: string) => list(dir))
 ipcMain.on('watch', (_e, dirs: string[]) => watcher.set(dirs))
 ipcMain.handle('make', (_e, dir: string, name: string, folder: boolean) => make(dir, name, folder))
-ipcMain.on('open-outside', (_e, p: string) => void openOutside(p))
+/** Tests check what would have opened, without opening it on someone's screen. */
+const opened: string[] = []
+if (TEST) Object.assign(globalThis, { letflyOpened: opened })
+ipcMain.on('open-outside', (_e, p: string) => void (TEST ? opened.push(p) : openOutside(p)))
 ipcMain.on('open-link', (_e, url: string) => {
-  if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
+  if (/^(https?|mailto):/i.test(url)) void (TEST ? opened.push(url) : shell.openExternal(url))
 })
 ipcMain.handle('pick-folder', async () => {
   if (TEST && process.env.LETFLY_TEST_PICK) return process.env.LETFLY_TEST_PICK.split('|')
@@ -187,7 +190,7 @@ async function quitAll(): Promise<void> {
     })
     if (r.response !== 0) return
     for (const t of hosts.terms) hosts.of(t.id)?.send({ t: 'close', id: t.id })
-    for (let i = 0; i < 100 && hosts.terms.length; i++) await new Promise((r) => setTimeout(r, 20))
+    for (let i = 0; i < 100 && hosts.terms.length; i++) await new Promise((ok) => setTimeout(ok, 20))
   }
   app.quit()
 }
@@ -211,7 +214,7 @@ if (process.env.LETFLY_TEST_HIDE) app.dock?.hide()
 
 void app.whenReady().then(async () => {
   // Holding a key repeats it in a terminal. The accent popup would get in the way.
-  systemPreferences.setUserDefault('ApplePressAndHoldEnabled', 'boolean', false)
+  systemPreferences.registerDefaults({ ApplePressAndHoldEnabled: false })
   Menu.setApplicationMenu(buildMenu((command: Command) => {
     if (!win) openWindow()
     tell({ t: 'command', command })

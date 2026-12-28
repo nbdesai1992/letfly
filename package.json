@@ -12,6 +12,20 @@
   "engines": {
     "node": ">=22.12.0"
   },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "package": "electron-vite build && electron-builder --mac dir --arm64 --publish never",
+    "test": "vitest run --project unit --coverage",
+    "test:host": "electron-vite build && vitest run --project host",
+    "test:app": "electron-vite build && playwright test",
+    "test:limits": "electron-vite build && LETFLY_LIMITS=1 playwright test",
+    "test:live": "electron-vite build && LETFLY_LIVE=1 vitest run --project live",
+    "test:hours": "node tests/long/hours.mjs",
+    "types": "tsc -p .",
+    "lint": "oxlint --deny-warnings",
+    "verify": "node scripts/verify.mjs"
+  },
   "devDependencies": {
     "@playwright/test": "1.66.1",
     "@types/node": "22.20.8",

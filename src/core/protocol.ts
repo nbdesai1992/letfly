@@ -22,6 +22,8 @@ export interface TermInfo {
   title: string
   /** The command running in front of the shell, or null when the shell is idle. */
   running: string | null
+  /** The command before that, so two idle shells in one folder can be told apart. */
+  last: string | null
   /** Exit code of the last command, when the shell reports it. */
   lastCode: number | null
   cols: number

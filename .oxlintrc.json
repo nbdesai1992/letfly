@@ -1,0 +1,7 @@
+{
+  "categories": { "correctness": "error" },
+  "plugins": ["typescript", "react", "import", "unicorn"],
+  "rules": { "no-console": ["error", { "allow": ["warn", "error"] }], "no-shadow": "error", "react-hooks/exhaustive-deps": "off", "no-empty-pattern": "off" },
+  "overrides": [{ "files": ["tests/**", "scripts/**", "playwright.config.ts"], "rules": { "no-console": "off" } }],
+  "ignorePatterns": ["out", "dist", "test-results"]
+}

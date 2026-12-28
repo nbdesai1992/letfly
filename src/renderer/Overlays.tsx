@@ -192,8 +192,9 @@ export function Sheet() {
 export function Ghost() {
   const drag = use((s) => s.drag)
   const t = use((s) => (s.drag ? s.terms[s.drag.id] : undefined))
+  const what = use((s) => (s.drag ? doing(s, s.drag.id) : ''))
   if (!drag || !t) return null
-  return <div className="ghost" style={{ left: drag.x + 12, top: drag.y + 8 }}><Mark t={t} />{nameOf(t.cwd)}<span>{doing(t)}</span></div>
+  return <div className="ghost" style={{ left: drag.x + 12, top: drag.y + 8 }}><Mark t={t} />{nameOf(t.cwd)}<span>{what}</span></div>
 }
 
 /** Short labels for icons, shown as soon as you point at them. */
