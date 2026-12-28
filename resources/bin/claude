@@ -1,0 +1,36 @@
+#!/bin/sh
+# Runs your own Claude Code, unchanged. Inside a Letfly terminal it also asks
+# Claude Code to tell the app when it starts, finishes or needs you, using a
+# settings file for this session only. Your own settings and hooks still apply.
+self=$(dirname "$0")
+real=
+old_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+  if [ -n "$dir" ] && ! [ "$dir" -ef "$self" ] && [ -f "$dir/claude" ] && [ -x "$dir/claude" ]; then
+    real=$dir/claude
+    break
+  fi
+done
+IFS=$old_ifs
+if [ -z "$real" ]; then
+  echo "claude: command not found" >&2
+  exit 127
+fi
+if [ -z "$LETFLY_EVENTS" ] || [ ! -r "$LETFLY_CLAUDE/settings.json" ]; then
+  exec "$real" "$@"
+fi
+# Only sessions you talk to. Commands such as "claude mcp list" are left alone.
+case "$1" in
+  "" | -*) ;;
+  *[!a-z-]*) ;;
+  *) case " agents attach auth auto-mode config daemon doctor gateway install logs mcp migrate-installer plugin plugins project remote-control respawn rm setup-token stop ultrareview update upgrade " in
+    *" $1 "*) exec "$real" "$@" ;;
+  esac ;;
+esac
+for arg in "$@"; do
+  case "$arg" in
+    -p | --print | --bare | --settings | --settings=* | -v | --version | -h | --help) exec "$real" "$@" ;;
+  esac
+done
+exec "$real" --settings "$LETFLY_CLAUDE/settings.json" "$@"

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Passes one Claude Code event to the app over a private socket on this Mac.
+# Always succeeds and prints nothing, so it can never get in Claude's way.
+[ -n "$LETFLY_EVENTS" ] && /usr/bin/curl -s -m 3 -o /dev/null --unix-socket "$LETFLY_EVENTS" \
+  -H "x-letfly-key: $LETFLY_KEY" --data-binary @- "http://letfly/$LETFLY_TERM" 2>/dev/null
+exit 0
