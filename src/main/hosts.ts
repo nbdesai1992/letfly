@@ -131,11 +131,24 @@ export class Hosts {
     return this.starting
   }
 
+  /**
+   * Have a host ready before anyone asks for a terminal. macOS checks every new
+   * copy the first time it runs, which takes a couple of seconds after an update.
+   */
+  prepare(): void {
+    void this.current().catch(() => {})
+  }
+
+  /** Where copies are kept. Tests share one, so macOS checks it once. */
+  private get copies(): string {
+    return process.env.LETFLY_TEST_COPIES ?? join(this.dataDir, 'hosts')
+  }
+
   /** Copy ourselves aside, so replacing the app later cannot touch a running host. */
   private async settle(key: string): Promise<{ exe: string; script: string; resources: string }> {
     const { bundle, exe, script, resources } = this.src
     if (!bundle) return { exe, script, resources }
-    const home = join(this.dataDir, 'hosts', key)
+    const home = join(this.copies, key)
     const copy = join(home, basename(bundle))
     if (!existsSync(copy)) {
       mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -143,7 +156,13 @@ export class Hosts {
       rmSync(tmp, { recursive: true, force: true })
       // -c makes an instant copy that shares disk space until either side changes.
       await run('/bin/cp', ['-Rc', bundle, tmp]).catch(() => run('/bin/cp', ['-R', bundle, tmp]))
-      renameSync(tmp, copy)
+      try {
+        renameSync(tmp, copy)
+      } catch (e) {
+        // Another copy of the app got there first. Use that one.
+        rmSync(tmp, { recursive: true, force: true })
+        if (!existsSync(copy)) throw e
+      }
     }
     return { exe: join(copy, exe), script: join(copy, script), resources: join(copy, resources) }
   }
@@ -178,7 +197,7 @@ export class Hosts {
     child.once('error', () => (died = true))
     child.once('exit', () => (died = true))
     const file = join(this.dataDir, 'run', `${hostId}.json`)
-    for (let i = 0; i < 500; i++) {
+    for (let i = 0; i < 1500; i++) {
       if (existsSync(file)) {
         const c = await HostClient.open(JSON.parse(readFileSync(file, 'utf8')) as HostRecord)
         this.join(c)
@@ -193,8 +212,8 @@ export class Hosts {
 
   /** Remove copies that belong to no running host. */
   private async sweep(key: string): Promise<void> {
-    const root = join(this.dataDir, 'hosts')
-    if (!existsSync(root)) return
+    const root = this.copies
+    if (process.env.LETFLY_TEST_COPIES || !existsSync(root)) return
     const used = new Set([key, ...[...this.clients.keys()].map((id) => id.slice(0, id.lastIndexOf('-')))])
     for (const d of readdirSync(root)) if (!used.has(d)) rmSync(join(root, d), { recursive: true, force: true })
   }

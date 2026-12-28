@@ -55,7 +55,7 @@ export class App {
   }
 
   async open(size?: { width: number; height: number }): Promise<this> {
-    const env: Record<string, string> = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', USER: process.env.USER ?? 'me', LOGNAME: process.env.USER ?? 'me', TMPDIR: process.env.TMPDIR ?? '/tmp', HOME: this.home, LETFLY_DATA: this.data, LETFLY_TEST: '1', LETFLY_TEST_HIDE: '1', ...this.extra }
+    const env: Record<string, string> = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', USER: process.env.USER ?? 'me', LOGNAME: process.env.USER ?? 'me', TMPDIR: process.env.TMPDIR ?? '/tmp', HOME: this.home, LETFLY_DATA: this.data, LETFLY_TEST: '1', LETFLY_TEST_HIDE: '1', ...(packaged ? { LETFLY_TEST_COPIES: process.env.LETFLY_TEST_COPIES! } : {}), ...this.extra }
     this.electron = await _electron.launch({
       executablePath: packaged ? join(packaged, 'Contents/MacOS/Letfly') : (createRequire(import.meta.url)('electron') as unknown as string),
       args: packaged ? [] : [root],

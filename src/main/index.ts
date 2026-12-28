@@ -222,4 +222,5 @@ void app.whenReady().then(async () => {
   await hosts.adopt()
   await bringBack()
   openWindow()
+  hosts.prepare()
 })

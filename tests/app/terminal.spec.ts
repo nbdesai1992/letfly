@@ -113,7 +113,7 @@ test('find, clear and text size', async ({ app }) => {
 test('links open with Command, and only then', async ({ app }) => {
   const id = await one(app)
   await app.run(id, `clear; echo https://example.com/page; printf '\\e]8;;https://example.com/hidden\\e\\\\words\\e]8;;\\e\\\\\\n'`)
-  await expect.poll(() => app.text(id)).toContain('words')
+  await expect.poll(() => app.text(id)).toContain('\nwords\n')
   const opened = () => app.electron.evaluate(() => (globalThis as any).letflyOpened as string[])
   const spot = async (text: string) => app.page.evaluate(([i, t]) => {
     const v = (window as any).lf.views.get(i)

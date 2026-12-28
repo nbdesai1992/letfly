@@ -169,6 +169,8 @@ export interface Start {
 export async function newTerminal(o: Start): Promise<string | null> {
   const id = newId()
   const from = o.from ? rect(o.from) : null
+  // Only ever seen right after an update, when macOS checks the new version.
+  const slow = window.setTimeout(() => say('Getting ready. macOS checks a new version the first time it runs.'), 700)
   try {
     const info = await app.create({ id, cwd: o.cwd, ...(o.claude ? { launch: claudeLine(o.message ?? '') } : {}) })
     const task = o.message?.trim() ? cut(o.message, 40) : undefined
@@ -181,6 +183,8 @@ export async function newTerminal(o: Start): Promise<string | null> {
   } catch (e) {
     say(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : 'The terminal could not start.')
     return null
+  } finally {
+    clearTimeout(slow)
   }
 }
 
