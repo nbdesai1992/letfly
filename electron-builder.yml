@@ -1,0 +1,36 @@
+appId: dev.letfly.app
+productName: Letfly
+copyright: Copyright © 2026 Neal Desai
+directories:
+  output: dist
+  buildResources: build-assets
+files:
+  - out/**
+  - package.json
+  - node_modules/node-pty/{package.json,LICENSE,lib/**,prebuilds/darwin-*/**}
+  - '!**/*.{map,test.js}'
+# Plain files, not an archive, so the terminal host can run straight from its own copy.
+asar: false
+extraResources:
+  - from: resources
+    to: letfly
+npmRebuild: false
+mac:
+  category: public.app-category.developer-tools
+  minimumSystemVersion: '13.0'
+  # No Apple membership needed. Set CSC_NAME later to sign with one.
+  identity: '-'
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dir
+  extendInfo:
+    NSDesktopFolderUsageDescription: A program running in one of your terminals wants to use your Desktop folder.
+    NSDocumentsFolderUsageDescription: A program running in one of your terminals wants to use your Documents folder.
+    NSDownloadsFolderUsageDescription: A program running in one of your terminals wants to use your Downloads folder.
+    NSRemovableVolumesUsageDescription: A program running in one of your terminals wants to use a removable drive.
+    NSNetworkVolumesUsageDescription: A program running in one of your terminals wants to use a network drive.
+    NSAppleEventsUsageDescription: A program running in one of your terminals wants to control another app.
+    NSMicrophoneUsageDescription: A program running in one of your terminals wants to use the microphone.
+    NSCameraUsageDescription: A program running in one of your terminals wants to use the camera.
+electronLanguages: [en]

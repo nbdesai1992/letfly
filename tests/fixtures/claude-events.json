@@ -1,0 +1,509 @@
+{
+ "asked-and-finished": [
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "hook_event_name": "UserPromptSubmit",
+   "prompt": "<prompt>"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Stop",
+   "stop_hook_active": false,
+   "last_assistant_message": "<last_assistant_message>",
+   "background_tasks": [],
+   "session_crons": []
+  }
+ ],
+ "permission-refused": [
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "hook_event_name": "UserPromptSubmit",
+   "prompt": "<prompt>"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PermissionRequest",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "<command>",
+    "description": "<description>"
+   },
+   "permission_suggestions": [
+    {
+     "type": "addDirectories",
+     "directories": [
+      "<text>"
+     ],
+     "destination": "<destination>"
+    },
+    {
+     "type": "setMode",
+     "mode": "<mode>",
+     "destination": "<destination>"
+    }
+   ]
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "hook_event_name": "Notification",
+   "message": "<message>",
+   "notification_type": "permission_prompt"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Interrupt",
+   "source": "user",
+   "reason": "permission_denied",
+   "via": "<via>"
+  }
+ ],
+ "allowed-tool": [
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "hook_event_name": "UserPromptSubmit",
+   "prompt": "<prompt>"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "<command>",
+    "description": "<description>"
+   },
+   "tool_response": {
+    "stdout": "<stdout>",
+    "stderr": "<stderr>",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+   },
+   "tool_use_id": "<tool_use_id>",
+   "duration_ms": 32
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Stop",
+   "stop_hook_active": false,
+   "last_assistant_message": "<last_assistant_message>",
+   "background_tasks": [],
+   "session_crons": []
+  }
+ ],
+ "question": [
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "hook_event_name": "UserPromptSubmit",
+   "prompt": "<prompt>"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "AskUserQuestion",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "<question>",
+      "header": "<header>",
+      "options": [
+       {
+        "label": "<label>",
+        "description": "<description>"
+       },
+       {
+        "label": "<label>",
+        "description": "<description>"
+       }
+      ],
+      "multiSelect": false
+     }
+    ]
+   },
+   "tool_use_id": "<tool_use_id>"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PermissionRequest",
+   "tool_name": "AskUserQuestion",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "<question>",
+      "header": "<header>",
+      "options": [
+       {
+        "label": "<label>",
+        "description": "<description>"
+       },
+       {
+        "label": "<label>",
+        "description": "<description>"
+       }
+      ],
+      "multiSelect": false
+     }
+    ]
+   }
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "AskUserQuestion",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "<question>",
+      "header": "<header>",
+      "options": [
+       {
+        "label": "<label>",
+        "description": "<description>"
+       },
+       {
+        "label": "<label>",
+        "description": "<description>"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "<question>": "<answer>"
+    },
+    "annotations": {}
+   },
+   "tool_response": {
+    "questions": [
+     {
+      "question": "<question>",
+      "header": "<header>",
+      "options": [
+       {
+        "label": "<label>",
+        "description": "<description>"
+       },
+       {
+        "label": "<label>",
+        "description": "<description>"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "<question>": "<answer>"
+    },
+    "annotations": {}
+   },
+   "tool_use_id": "<tool_use_id>",
+   "duration_ms": 1
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Stop",
+   "stop_hook_active": false,
+   "last_assistant_message": "<last_assistant_message>",
+   "background_tasks": [],
+   "session_crons": []
+  }
+ ],
+ "interrupted": [
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "hook_event_name": "UserPromptSubmit",
+   "prompt": "<prompt>"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Interrupt",
+   "source": "user",
+   "reason": "stop",
+   "via": "<via>"
+  }
+ ],
+ "background": [
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "hook_event_name": "UserPromptSubmit",
+   "prompt": "<prompt>"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "<command>",
+    "description": "<description>",
+    "run_in_background": true
+   },
+   "tool_response": {
+    "stdout": "<stdout>",
+    "stderr": "<stderr>",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false,
+    "backgroundTaskId": "<backgroundTaskId>",
+    "backgroundOutputPath": "<backgroundOutputPath>"
+   },
+   "tool_use_id": "<tool_use_id>",
+   "duration_ms": 19
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Stop",
+   "stop_hook_active": false,
+   "last_assistant_message": "<last_assistant_message>",
+   "background_tasks": [
+    {
+     "id": "<id>",
+     "type": "shell",
+     "status": "running",
+     "description": "<description>",
+     "command": "<command>"
+    }
+   ],
+   "session_crons": []
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "hook_event_name": "UserPromptSubmit",
+   "prompt": "<prompt>"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "<model>",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Stop",
+   "stop_hook_active": false,
+   "last_assistant_message": "<last_assistant_message>",
+   "background_tasks": [],
+   "session_crons": []
+  }
+ ],
+ "cleared": [
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "prompt_id": "<prompt_id>",
+   "hook_event_name": "SessionEnd",
+   "reason": "clear"
+  },
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "hook_event_name": "SessionStart",
+   "source": "clear"
+  }
+ ],
+ "resumed": [
+  {
+   "session_id": "<session_id>",
+   "transcript_path": "<transcript_path>",
+   "cwd": "<cwd>",
+   "scratchpad_dir": "<scratchpad_dir>",
+   "hook_event_name": "SessionStart",
+   "source": "resume",
+   "seconds_since_last_response": 1,
+   "context_tokens": 45682,
+   "prompt_cache_likely_expired": false,
+   "estimated_cache_write_usd": 0.0091
+  }
+ ]
+}
