@@ -1,13 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { App, expect, test } from '../app/kit'
 
 /** The numbers in the brief. Each result is kept, so `npm run verify` can print it. */
-const out = 'test-results/limits.json'
+const out = 'test-results/numbers'
 function keep(name: string, limit: string, value: string, ok: boolean): void {
-  mkdirSync('test-results', { recursive: true })
-  const all = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {}
-  writeFileSync(out, JSON.stringify({ ...all, [name]: { limit, value, ok, at: new Date().toISOString() } }, null, 1))
+  mkdirSync(out, { recursive: true })
+  writeFileSync(`${out}/${name}.json`, JSON.stringify({ name, limit, value, ok, at: new Date().toISOString() }))
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const ps = () => execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss=,time='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/))

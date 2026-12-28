@@ -6,7 +6,9 @@ export default defineConfig({
   outputDir: limits ? 'test-results/limits' : 'test-results/app',
   globalSetup: './tests/app/setup.ts',
   fullyParallel: true,
-  workers: limits ? 1 : 6,
+  workers: limits ? 4 : 6,
+  // Typing speed is measured with nothing else going on. The rest can share the Mac.
+  ...(limits ? { projects: [{ name: 'alone', grep: /typing stays/ }, { name: 'together', grepInvert: /typing stays/, dependencies: ['alone'] }] } : {}),
   timeout: limits ? 90_000 : 40_000,
   expect: { timeout: 8_000 },
   reporter: [['list']],

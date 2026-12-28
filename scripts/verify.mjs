@@ -1,6 +1,6 @@
 // Every check there is, in one table. `npm run verify`
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
@@ -49,13 +49,14 @@ if (await run('Package', bin('electron-builder'), ['--mac', 'dir', '--arm64', '-
     run('Host tests', bin('vitest'), ['run', '--project', 'host'], { read: count }),
     run('App tests, on the packaged app', bin('playwright'), ['test'], { env: { LETFLY_APP: app }, read: count })
   ])
-  rmSync(join(root, 'test-results/limits.json'), { force: true })
+  rmSync(join(root, 'test-results/numbers'), { recursive: true, force: true })
   await run('Limits, on the packaged app', bin('playwright'), ['test'], { env: { LETFLY_APP: app, LETFLY_LIMITS: '1' }, read: count })
 }
 await run('Personal files unchanged', 'node', ['scripts/untouched.mjs', 'check'], { read: (o) => o.trim() })
 
 const read = (f) => (existsSync(join(root, 'test-results', f)) ? JSON.parse(readFileSync(join(root, 'test-results', f), 'utf8')) : null)
-const limits = Object.entries(read('limits.json') ?? {}).map(([n, l]) => [`  ${n}`, l.ok ? 'pass' : 'MISSED', `${l.value} (limit: ${l.limit})`, ''])
+const numbers = join(root, 'test-results/numbers')
+const limits = (existsSync(numbers) ? readdirSync(numbers) : []).map((f) => read(`numbers/${f}`)).sort((a, b) => a.at.localeCompare(b.at)).map((l) => [`  ${l.name}`, l.ok ? 'pass' : 'MISSED', `${l.value} (limit: ${l.limit})`, ''])
 const long = [2, 26].map((h) => {
   const r = read(`hours-${h}.json`)
   if (!r) return [`${h} hour test`, 'not run', '', '']
