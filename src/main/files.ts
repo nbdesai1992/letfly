@@ -1,9 +1,9 @@
 import { watch, type FSWatcher } from 'node:fs'
-import { access, lstat, mkdir, readdir, stat, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
 import { shell } from 'electron'
-import { arrange, badName, type Entry } from '../core/tree'
+import { arrange, badName, wouldRun, type Entry } from '../core/tree'
 
 export async function list(dir: string): Promise<Entry[]> {
   const found = await readdir(dir, { withFileTypes: true })
@@ -38,7 +38,9 @@ export async function openOutside(path: string): Promise<void> {
   if (!isAbsolute(path) || normalize(path) !== path) return
   const s = await stat(path).catch(() => null)
   if (!s) return
-  const runs = /\.(app|command|tool|terminal|workflow|scpt|pkg|dmg|jar)$/i.test(path) || (s.isFile() && (await access(path, constants.X_OK).then(() => true, () => false)))
+  // A link is judged by what it points to.
+  const real = await realpath(path).catch(() => path)
+  const runs = wouldRun(path) || wouldRun(real) || (s.isFile() && (await access(path, constants.X_OK).then(() => true, () => false)))
   if (s.isDirectory() || runs) shell.showItemInFolder(path)
   else await shell.openPath(path)
 }

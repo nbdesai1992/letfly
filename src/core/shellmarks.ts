@@ -30,11 +30,13 @@ export function parse133(payload: string): Mark | null {
 }
 
 /**
- * OSC 633: the command's text and the current folder. The nonce proves the
- * message came from our shell script and not from a file someone printed.
+ * OSC 633: everything our own shell setup says. The nonce proves the message came
+ * from there and not from a file someone printed, or a shell on another machine.
  */
 export function parse633(payload: string, nonce: string): Mark | null {
   const parts = payload.split(';')
+  if (parts[0] === 'A' || parts[0] === 'C') return parts[1] === nonce ? parse133(parts[0]) : null
+  if (parts[0] === 'D') return parts[2] === nonce ? parse133(`D;${parts[1]}`) : null
   if (parts[0] === 'E') {
     if (parts[2] !== nonce) return null
     return { kind: 'command', text: unescapeMark(parts[1] ?? '') }

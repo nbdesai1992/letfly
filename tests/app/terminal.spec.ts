@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type App } from './kit'
 
@@ -59,6 +59,15 @@ test('copy, paste, and paste of several lines', async ({ app }) => {
   expect(await app.text(id)).not.toContain('\none\n')
   await app.page.keyboard.press('Enter')
   await expect.poll(() => app.text(id)).toContain('\none\ntwo')
+})
+
+test('a paste cannot end itself early and run something', async ({ app }) => {
+  const id = await one(app)
+  await paste(app, id, 'harmless\x1b[201~; touch gotcha\r\x1b[200~')
+  await app.page.waitForTimeout(400)
+  expect(existsSync(join(app.home, 'gotcha'))).toBe(false)
+  expect(await app.text(id)).toContain('harmless[201~; touch gotcha')
+  await app.page.keyboard.press('Control+c')
 })
 
 test('a pasted screenshot is handed to the program to read', async ({ app }) => {

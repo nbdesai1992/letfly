@@ -5,7 +5,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { deskIds, look, onDesk as isOnDesk, visibleIds } from '../core/desk'
-import { shellPaths } from '../core/paste'
+import { safePaste, shellPaths } from '../core/paste'
 import { app, get, onDesk, set } from './store'
 
 export const theme: ITheme = {
@@ -32,6 +32,8 @@ function stayQuiet(t: Terminal): void {
   for (const code of [4, 10, 11, 12]) p.registerOscHandler(code, (s) => s.split(';').includes('?'))
 }
 
+let looks = 0
+
 /** One terminal on screen. It lives outside React, so moving it between panes never redraws it from nothing. */
 export class View {
   readonly root = document.createElement('div')
@@ -45,6 +47,9 @@ export class View {
   private watcher = new ResizeObserver(() => this.soon())
   private due = 0
   private sent = ''
+  /** Which request for a picture we are waiting for. Anything meant for an earlier one is ignored. */
+  private look = 0
+  private live = false
 
   constructor(readonly id: string) {
     this.root.className = 'view'
@@ -63,7 +68,7 @@ export class View {
     this.term.loadAddon(new WebLinksAddon((e, uri) => { if (e.metaKey) app.openLink(uri) }))
     stayQuiet(this.term)
     this.term.onData((d) => app.write(id, d))
-    this.term.onBinary((d) => app.write(id, d))
+    this.term.onBinary((d) => app.write(id, d, true))
     this.term.attachCustomKeyEventHandler((e) => {
       // A new line without sending, which Claude Code and shells both understand.
       if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -77,14 +82,16 @@ export class View {
       const d = get().desk
       if (isOnDesk(d, id) && (d.focus !== id || d.peek)) set({ desk: look(d, id) })
     })
-    // Before xterm sees it: a screenshot has no text, so tell the program to read the clipboard itself.
+    // Before xterm sees it, because xterm pastes control characters as they are.
     this.root.addEventListener('paste', (e) => {
       const c = e.clipboardData
-      if (c && !c.getData('text/plain') && [...c.items].some((i) => i.type.startsWith('image/'))) {
-        e.preventDefault()
-        e.stopPropagation()
-        app.write(id, '\x16')
-      }
+      if (!c) return
+      e.preventDefault()
+      e.stopPropagation()
+      const text = c.getData('text/plain')
+      if (text) this.term.paste(safePaste(text))
+      // A screenshot has no text, so tell the program to read the clipboard itself.
+      else if ([...c.items].some((i) => i.type.startsWith('image/'))) app.write(id, '\x16')
     }, true)
     this.root.addEventListener('dragover', (e) => {
       e.preventDefault()
@@ -100,7 +107,14 @@ export class View {
       set({ over: null })
       this.paths([...(e.dataTransfer?.files ?? [])].map((f) => app.pathOf(f)).filter(Boolean))
     })
-    app.attach(id)
+    this.attach()
+  }
+
+  /** Ask for a picture of this terminal, and everything after it. */
+  attach(): void {
+    this.look = ++looks
+    this.live = false
+    app.attach(this.id, this.look)
   }
 
   /** Files always become paths. They are never opened, whatever they are. */
@@ -153,10 +167,12 @@ export class View {
     }
   }
 
-  snapshot(cols: number, rows: number, data: string): void {
-    this.term.reset()
+  snapshot(n: number | undefined, cols: number, rows: number, data: string): void {
+    if (n !== undefined && n !== this.look) return
+    this.live = true
     this.term.resize(cols, rows)
-    this.term.write(data, () => {
+    // Starting over is part of the text, so it happens after anything still being drawn.
+    this.term.write('\x1bc' + data, () => {
       if (this.gone) return
       this.loaded = true
       this.sent = `${cols}x${rows}`
@@ -166,6 +182,7 @@ export class View {
   }
 
   data(bytes: Uint8Array): void {
+    if (!this.live) return
     this.term.write(bytes, () => app.ack(this.id, bytes.length))
   }
 
@@ -218,7 +235,8 @@ export function startViews(): void {
   app.theme({ fg: theme.foreground!, bg: theme.background!, cursor: theme.cursor! })
   app.onData((id, bytes) => views.get(id)?.data(bytes))
   app.on((e) => {
-    if (e.t === 'snapshot') views.get(e.id)?.snapshot(e.cols, e.rows, e.data)
+    if (e.t === 'snapshot') views.get(e.id)?.snapshot(e.n, e.cols, e.rows, e.data)
+    else if (e.t === 'again') for (const t of e.terms) views.get(t.id)?.attach()
   })
   onDesk(syncViews)
 }

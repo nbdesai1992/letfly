@@ -5,6 +5,7 @@ import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import type { CommandRecord, CreateOptions, TermInfo } from '../core/protocol'
+import { claudeLine } from '../core/paste'
 import { parse133, parse633, parse7, type Mark } from '../core/shellmarks'
 import { processCwd } from '../mac/cwd'
 import { Feeder, type Feedable } from './feeder'
@@ -12,6 +13,8 @@ import { Feeder, type Feedable } from './feeder'
 export const SCROLLBACK = 10_000
 const HIGH = 1024 * 1024
 const LOW = 256 * 1024
+/** A redraw longer than this, in characters, is made again with less scrollback. */
+const MAX_REDRAW = 12 * 1024 * 1024
 /** Modes the serialize addon leaves out: mouse encodings, alternate scroll, cursor visibility. */
 const EXTRA_MODES = [25, 1005, 1006, 1007, 1015, 1016]
 const HERE = hostname()
@@ -51,10 +54,15 @@ export class HostTerm implements Feedable {
   private pendingText: string | null = null
   private sawFolder = false
   private sawMarks = false
+  /** Set once our own shell setup has spoken. After that, unsigned marks are ignored. */
+  private signed = false
   private waiters: (() => void)[] = []
+  /** A window waiting for the screen to catch up. The program is held until it has. */
+  private attaching: (() => void) | null = null
   private poll: NodeJS.Timeout
   private gone = false
   private launch: string | undefined
+  private launching: NodeJS.Timeout | null = null
 
   constructor(
     opts: CreateOptions,
@@ -66,7 +74,7 @@ export class HostTerm implements Feedable {
     const { cols, rows } = opts
     this.nonce = start.nonce
     this.key = start.key
-    this.launch = opts.launch
+    this.launch = opts.claude === undefined ? opts.launch : claudeLine(opts.claude, basename(start.shell))
     this.screen = new Terminal({ cols, rows, scrollback: SCROLLBACK, allowProposedApi: true })
     this.screen.loadAddon(this.serializer as never)
     // Both sides must agree on how wide an emoji is, or lines drift apart.
@@ -123,14 +131,18 @@ export class HostTerm implements Feedable {
     this.pressure()
   }
 
+  get front(): boolean {
+    return this.watched || this.attaching !== null
+  }
+
   /** Slow the program down when we or the window cannot keep up, so memory stays flat. */
   private pressure(): void {
     if (this.gone) return
     const behind = Math.max(this.queued, this.unacked)
-    if (!this.paused && behind > HIGH) {
+    if (!this.paused && (this.attaching || behind > HIGH)) {
       this.paused = true
       this.proc.pause()
-    } else if (this.paused && behind < LOW) {
+    } else if (this.paused && !this.attaching && behind < LOW) {
       this.paused = false
       this.proc.resume()
     }
@@ -139,26 +151,44 @@ export class HostTerm implements Feedable {
   next(max: number): Uint8Array | null {
     const head = this.queue[0]
     if (!head) return null
-    if (head.length <= max) {
-      this.queue.shift()
-      return head
+    if (head.length > max) {
+      this.queue[0] = head.subarray(max)
+      return head.subarray(0, max)
     }
-    this.queue[0] = head.subarray(max)
-    return head.subarray(0, max)
+    // Programs often write in small pieces. Taking many at once is much quicker.
+    let n = 0
+    let size = 0
+    while (n < this.queue.length && size + this.queue[n]!.length <= max) size += this.queue[n++]!.length
+    return n === 1 ? this.queue.shift()! : Buffer.concat(this.queue.splice(0, n), size)
   }
 
   parse(bytes: Uint8Array, done: () => void): void {
     this.screen.write(bytes, () => {
       this.queued -= bytes.length
-      this.pressure()
-      if (this.queued === 0) for (const w of this.waiters.splice(0)) w()
+      this.settle()
       done()
     })
+  }
+
+  /** Runs what was waiting for the screen to be up to date. */
+  private settle(): void {
+    if (this.queued === 0) {
+      const attach = this.attaching
+      this.attaching = null
+      attach?.()
+      for (const w of this.waiters.splice(0)) w()
+    }
+    this.pressure()
   }
 
   private drained(then: () => void): void {
     if (this.queued === 0) then()
     else this.waiters.push(then)
+  }
+
+  /** Answers to programs' questions. A program that has left gets none. */
+  private reply(data: string | Buffer): void {
+    if (!this.gone) this.proc.write(data)
   }
 
   ack(bytes: number): void {
@@ -170,16 +200,25 @@ export class HostTerm implements Feedable {
 
   private listen(): void {
     const p = this.screen.parser
-    p.registerOscHandler(133, (s) => (this.mark(parse133(s)), true))
-    p.registerOscHandler(633, (s) => (this.mark(parse633(s, this.nonce)), true))
-    p.registerOscHandler(7, (s) => (this.mark(parse7(s, HERE)), true))
+    const unsigned = (m: Mark | null) => {
+      if (!this.signed) this.mark(m)
+      return true
+    }
+    p.registerOscHandler(133, (s) => unsigned(parse133(s)))
+    p.registerOscHandler(7, (s) => unsigned(parse7(s, HERE)))
+    p.registerOscHandler(633, (s) => {
+      const m = parse633(s, this.nonce)
+      if (m) this.signed = true
+      this.mark(m)
+      return true
+    })
     // Colors are asked for by programs that choose a light or dark look.
     const color = (code: number, pick: (c: Colors) => string) =>
       p.registerOscHandler(code, (s) => {
         if (s !== '?') return false
         const hex = pick(this.colors()).replace('#', '')
         const rgb = [0, 2, 4].map((i) => hex.slice(i, i + 2).repeat(2)).join('/')
-        this.proc.write(`\x1b]${code};rgb:${rgb}\x1b\\`)
+        this.reply(`\x1b]${code};rgb:${rgb}\x1b\\`)
         return true
       })
     color(10, (c) => c.fg)
@@ -189,7 +228,11 @@ export class HostTerm implements Feedable {
       for (const n of params) if (typeof n === 'number' && EXTRA_MODES.includes(n)) this.modes.set(n, on)
       return false
     }
-    p.registerCsiHandler({ prefix: '?', final: 'h' }, track(true))
+    p.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+      // The shell turns this on when it starts listening for keys.
+      if (this.launching && params.includes(2004)) setImmediate(() => this.typeLaunch())
+      return track(true)(params)
+    })
     p.registerCsiHandler({ prefix: '?', final: 'l' }, track(false))
     p.registerCsiHandler({ intermediates: ' ', final: 'q' }, (params) => {
       this.cursorStyle = Number(params[0] ?? 0)
@@ -201,8 +244,8 @@ export class HostTerm implements Feedable {
       return false
     })
     // Answers to programs' questions come from here and only here. The window stays quiet.
-    this.screen.onData((d) => this.proc.write(d))
-    this.screen.onBinary((d) => this.proc.write(Buffer.from(d, 'binary')))
+    this.screen.onData((d) => this.reply(d))
+    this.screen.onBinary((d) => this.reply(Buffer.from(d, 'binary')))
     this.screen.onTitleChange((title) => this.set({ title }))
     this.screen.onBell(() => this.on.bell(this))
     this.screen.buffer.onBufferChange((b) => this.set({ alt: b.type === 'alternate' }))
@@ -241,12 +284,17 @@ export class HostTerm implements Feedable {
       const open = this.commands.at(-1)
       if (open && open.ms === null) open.ms = Date.now() - open.at
       this.set({ running: null, ready: true })
-      if (this.launch !== undefined) {
-        const cmd = this.launch
-        this.launch = undefined
-        this.proc.write(cmd + '\r')
-      }
+      // Not yet: until the shell listens for keys itself, the system keeps only the first 1,024 characters.
+      if (this.launch !== undefined) this.launching ??= setTimeout(() => this.typeLaunch(), 500)
     }
+  }
+
+  private typeLaunch(): void {
+    if (this.launching) clearTimeout(this.launching)
+    this.launching = null
+    const cmd = this.launch
+    this.launch = undefined
+    if (cmd !== undefined) this.reply(cmd + '\r')
   }
 
   /** For shells that do not report: see what is in front, and where the shell is. */
@@ -280,40 +328,48 @@ export class HostTerm implements Feedable {
 
   /** Everything needed to redraw this terminal exactly, then keep it up to date. */
   attach(then: (snap: { cols: number; rows: number; data: string }) => void): void {
-    if (!this.gone) this.proc.pause()
     this.watched = false
     this.unacked = 0
-    this.feeder.want(this)
-    this.drained(() => {
-      const snap = { cols: this.screen.cols, rows: this.screen.rows, data: this.snapshot(SCROLLBACK) }
+    this.attaching = () => {
       this.watched = true
-      then(snap)
-      this.paused = false
-      if (!this.gone) this.proc.resume()
-    })
+      then({ cols: this.screen.cols, rows: this.screen.rows, data: this.snapshot() })
+    }
+    this.settle()
   }
 
   detach(): void {
+    this.attaching = null
     this.watched = false
     this.unacked = 0
     this.pressure()
   }
 
-  snapshot(scrollback: number): string {
-    let s = this.serializer.serialize({ scrollback })
+  private snapshot(): string {
+    let s = ''
+    for (let lines = SCROLLBACK; ; lines = Math.floor(lines / 2)) {
+      s = this.serializer.serialize({ scrollback: lines })
+      if (s.length <= MAX_REDRAW || lines === 0) break
+    }
     for (const [n, on] of this.modes) s += `\x1b[?${n}${on ? 'h' : 'l'}`
     if (this.cursorStyle) s += `\x1b[${this.cursorStyle} q`
     return s
   }
 
-  write(data: string): void {
-    if (!this.gone) this.proc.write(data)
+  /** The words only, for after a reboot. A new shell must not wake up in vim's state. */
+  words(lines: number): string {
+    const s = this.serializer.serialize({ scrollback: lines, excludeModes: true, excludeAltBuffer: true })
+    return s.length <= MAX_REDRAW ? s : this.serializer.serialize({ scrollback: 0, excludeModes: true, excludeAltBuffer: true })
+  }
+
+  write(data: string, raw = false): void {
+    if (typeof data === 'string') this.reply(raw ? Buffer.from(data, 'latin1') : data)
   }
 
   resize(cols: number, rows: number): void {
-    if (this.gone || cols < 2 || rows < 1 || (cols === this.info.cols && rows === this.info.rows)) return
-    this.screen.resize(cols, rows)
+    if (this.gone || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1 || (cols === this.info.cols && rows === this.info.rows)) return
+    // This fails if the program ended a moment ago and we have not heard yet.
     this.proc.resize(cols, rows)
+    this.screen.resize(cols, rows)
     this.info.cols = cols
     this.info.rows = rows
   }
@@ -334,6 +390,7 @@ export class HostTerm implements Feedable {
 
   dispose(): void {
     clearInterval(this.poll)
+    if (this.launching) clearTimeout(this.launching)
     this.feeder.drop(this)
     this.screen.dispose()
   }

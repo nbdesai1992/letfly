@@ -1,11 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, systemPreferences } from 'electron'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { BRAND } from '../brand'
 import type { AppEvent } from '../core/bridge'
 import type { Command } from '../core/keys'
-import type { ToHost } from '../core/protocol'
+import type { TermInfo, ToHost } from '../core/protocol'
 import { MIN_HEIGHT, MIN_WIDTH, readState, restartedLine, type AppState } from '../core/state'
 import { list, make, openOutside, Watch } from './files'
 import { Hosts, sourceOf } from './hosts'
@@ -45,9 +45,17 @@ hosts.onMessage = (m) => {
 hosts.onJoin = (h) => {
   if (colors) h.send({ t: 'theme', ...colors })
 }
+hosts.onBack = (terms) => tell({ t: 'again', terms, restarted: false })
+/** A host died. Its shells are gone, but their folders and last words are not. */
+let lastLoss = 0
 hosts.onLost = (ids) => {
-  forget(ids)
-  tell({ t: 'lost', ids })
+  const looping = Date.now() - lastLoss < 10_000
+  lastLoss = Date.now()
+  void (looping ? Promise.resolve([]) : bringBack(ids)).then((terms) => {
+    if (terms.length) tell({ t: 'again', terms, restarted: true })
+    const rest = ids.filter((id) => !terms.some((t) => t.id === id))
+    if (rest.length) tell({ t: 'lost', ids: rest })
+  })
 }
 
 function remember(id: string, patch: { cwd?: string; shell?: string; task?: string }): void {
@@ -69,19 +77,28 @@ const shells = (): string[] => {
 }
 
 /**
- * Terminals that were open last time but have no shell any more, because the
- * Mac restarted, come back in their folders with their old text above.
+ * Terminals that should be open but have no shell any more, because the Mac
+ * restarted or a host died, come back in their folders with their old text above.
+ * One that cannot start now is still remembered, and is tried again next time.
  */
-async function bringBack(): Promise<void> {
+async function bringBack(only?: string[]): Promise<TermInfo[]> {
   const live = new Set(hosts.terms.map((t) => t.id))
-  for (const [id, t] of Object.entries(store.state.terms)) {
-    if (live.has(id)) continue
-    const file = join(data, 'screens', `${id}.txt`)
-    const old = existsSync(file) ? readFileSync(file, 'utf8') : ''
-    await hosts
-      .create({ id, cwd: t.cwd, cols: 100, rows: 30, shell: store.state.settings.shell || undefined, restore: old + restartedLine(new Date()) })
-      .catch(() => forget([id]))
-  }
+  const missing = Object.entries(store.state.terms).filter(([id]) => !live.has(id) && (!only || only.includes(id)))
+  const back = await Promise.all(
+    missing.map(async ([id, t]) => {
+      const file = join(data, 'screens', `${id}.txt`)
+      const old = existsSync(file) ? readFileSync(file, 'utf8') : ''
+      return hosts.create({ id, cwd: t.cwd, cols: 100, rows: 30, shell: store.state.settings.shell || undefined, restore: old + restartedLine(new Date()) }).catch(() => null)
+    })
+  )
+  return back.filter((t) => t !== null)
+}
+
+/** Saved text of terminals nobody remembers any more. */
+function forgetOldText(): void {
+  const dir = join(data, 'screens')
+  if (!existsSync(dir)) return
+  for (const f of readdirSync(dir)) if (!store.state.terms[f.replace(/\.txt.*$/, '')]) rmSync(join(dir, f), { force: true })
 }
 
 // ------------------------------------------------------------------ what the interface may ask
@@ -95,9 +112,9 @@ ipcMain.on('save', (_e, patch: Partial<AppState>) => {
   const clean = readState({ ...store.state, ...patch })
   store.set({ roots: clean.roots, open: clean.open, side: clean.side, desk: clean.desk, settings: clean.settings, terms: { ...clean.terms } })
 })
-ipcMain.handle('create', async (_e, o: { id: string; cwd: string; launch?: string }) => {
-  const info = await hosts.create({ id: o.id, cwd: o.cwd, launch: o.launch, cols: 100, rows: 30, shell: store.state.settings.shell || undefined })
-  remember(info.id, { cwd: info.cwd, shell: info.shell })
+ipcMain.handle('create', async (_e, o: { id: string; cwd: string; claude?: string; task?: string }) => {
+  const info = await hosts.create({ id: o.id, cwd: o.cwd, claude: o.claude, cols: 100, rows: 30, shell: store.state.settings.shell || undefined })
+  remember(info.id, { cwd: info.cwd, shell: info.shell, ...(o.task ? { task: o.task } : {}) })
   return info
 })
 ipcMain.on('host', (_e, m: Extract<ToHost, { id: string }>) => hosts.of(m.id)?.send(m))
@@ -127,7 +144,11 @@ ipcMain.handle('full', () => win?.isFullScreen() ?? false)
 
 // ------------------------------------------------------------------ the window
 
+/** Until every terminal is found, a window would show a desk with holes in it, and save it that way. */
+let found = false
+
 function openWindow(): void {
+  if (!found) return
   if (win) {
     win.show()
     return
@@ -145,7 +166,7 @@ function openWindow(): void {
     trafficLightPosition: { x: 13, y: 14 },
     backgroundColor: '#1f1f1d',
     show: false,
-    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: !TEST }
+    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false }
   })
   if (w.full) win.setFullScreen(true)
   const note = (): void => {
@@ -167,6 +188,13 @@ function openWindow(): void {
     win = null
     for (const t of hosts.terms) hosts.of(t.id)?.send({ t: 'detach', id: t.id })
     watcher.set([])
+  })
+  // If the interface crashes, let the programs run on, and draw it again. Not in a loop.
+  let crashed = 0
+  win.webContents.on('render-process-gone', () => {
+    for (const t of hosts.terms) hosts.of(t.id)?.send({ t: 'detach', id: t.id })
+    if (Date.now() - crashed > 5000) win?.reload()
+    crashed = Date.now()
   })
   // The interface never navigates anywhere and never opens windows of its own.
   win.webContents.on('will-navigate', (e) => e.preventDefault())
@@ -200,6 +228,7 @@ app.on('second-instance', () => {
   win?.focus()
 })
 app.on('activate', openWindow)
+if (TEST && process.env.LETFLY_TEST_EAGER) setInterval(openWindow, 5).unref()
 app.on('window-all-closed', () => {
   // Like other Mac apps, closing the window is not quitting.
   if (TEST) app.quit()
@@ -220,7 +249,12 @@ void app.whenReady().then(async () => {
     tell({ t: 'command', command })
   }, () => void quitAll()))
   await hosts.adopt()
-  await bringBack()
+  // A host that is running but silent may still hold these. Two shells for one terminal would be worse than waiting.
+  if (!hosts.unsure) {
+    await bringBack()
+    forgetOldText()
+  }
+  found = true
   openWindow()
   hosts.prepare()
 })

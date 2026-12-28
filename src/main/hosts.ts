@@ -54,6 +54,10 @@ export class Hosts {
   onData: (id: string, bytes: Uint8Array) => void = () => {}
   /** Called for every host as it joins, old or new. */
   onJoin: (c: HostClient) => void = () => {}
+  /** The connection dropped and was made again. These terminals are fine, but need drawing again. */
+  onBack: (terms: TermInfo[]) => void = () => {}
+  /** True when a host is running but would not answer. Its terminals must not be started twice. */
+  unsure = false
   /** A host died and took these terminals with it. */
   onLost: (ids: string[]) => void = () => {}
 
@@ -93,7 +97,8 @@ export class Hosts {
         try {
           this.join(await HostClient.open(rec))
         } catch {
-          if (!alive(rec.pid)) rmSync(join(dir, `${rec.hostId}.json`), { force: true })
+          if (alive(rec.pid)) this.unsure = true
+          else rmSync(join(dir, `${rec.hostId}.json`), { force: true })
         }
       })
     )
@@ -103,7 +108,7 @@ export class Hosts {
       if (!this.primary && rec.hostId.startsWith(key + '-') && rec.identity === this.identity) this.primary = c
       else c.send({ t: 'retire' })
     }
-    void this.sweep(key)
+    if (!this.unsure) void this.sweep(key)
     return this.terms
   }
 
@@ -118,11 +123,29 @@ export class Hosts {
     }
     c.onClose = () => {
       this.clients.delete(c.record.hostId)
-      if (this.primary === c) this.primary = null
-      const lost = [...this.owner].filter(([, o]) => o === c).map(([id]) => id)
-      for (const id of lost) this.owner.delete(id)
-      if (lost.length) this.onLost(lost)
+      const first = this.primary === c
+      if (first) this.primary = null
+      const had = [...this.owner].filter(([, o]) => o === c).map(([id]) => id)
+      for (const id of had) this.owner.delete(id)
+      void this.again(c.record, had, first)
     }
+  }
+
+  /** The line went dead. If the host is still there, pick it up again. If not, say what was lost. */
+  private async again(rec: HostRecord, had: string[], first: boolean): Promise<void> {
+    let lost = had
+    for (let i = 0; i < 4 && had.length && alive(rec.pid); i++) {
+      const c = await HostClient.open(rec, 3000).catch(() => null)
+      if (c) {
+        this.join(c)
+        if (first) this.primary ??= c
+        lost = had.filter((id) => !c.terms.has(id))
+        this.onBack(had.flatMap((id) => c.terms.get(id) ?? []))
+        break
+      }
+      await sleep(150)
+    }
+    if (lost.length) this.onLost(lost)
   }
 
   private current(): Promise<HostClient> {

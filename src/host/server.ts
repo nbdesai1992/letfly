@@ -145,10 +145,22 @@ export class HostServer {
     const kick = setTimeout(() => !c.ok && sock.destroy(), 5000)
     sock.setNoDelay(true)
     sock.on('data', (chunk) => {
+      let frames
       try {
-        for (const f of reader.push(chunk)) if (f.kind === 'json') this.handle(c, f.msg)
+        frames = reader.push(chunk)
       } catch {
+        // We have lost our place in the stream. Nothing after this can be trusted.
         sock.destroy()
+        return
+      }
+      for (const f of frames) {
+        if (f.kind !== 'json') continue
+        try {
+          this.handle(c, f.msg)
+        } catch (e) {
+          // Trouble with one terminal must never disconnect the rest.
+          console.error(`${f.msg?.t} failed: ${e instanceof Error ? e.message : 'unknown'}`)
+        }
       }
     })
     sock.on('error', () => {})
@@ -192,17 +204,16 @@ export class HostServer {
         }
         break
       case 'attach':
-        term?.attach((snap) => {
-          c.watching.add(m.id)
-          this.send(c, { t: 'snapshot', id: m.id, ...snap })
-        })
+        // Noted at once, so a window that closes before the picture is ready is still let go.
+        if (term) c.watching.add(m.id)
+        term?.attach((snap) => this.send(c, { t: 'snapshot', id: m.id, n: m.n, ...snap }))
         break
       case 'detach':
         c.watching.delete(m.id)
         term?.detach()
         break
       case 'write':
-        term?.write(m.data)
+        term?.write(m.data, m.raw)
         break
       case 'resize':
         term?.resize(m.cols, m.rows)
@@ -265,7 +276,7 @@ export class HostServer {
       if (!t.dirty) continue
       t.dirty = false
       try {
-        writeWhole(join(this.savedDir, `${id}.txt`), t.snapshot(SAVED_LINES))
+        writeWhole(join(this.savedDir, `${id}.txt`), t.words(SAVED_LINES))
       } catch {}
     }
   }

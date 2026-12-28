@@ -26,10 +26,10 @@ __lf_before() {
 
 __lf_after() {
   case ":$PATH:" in ":$__lf_bin:"*) ;; *) [ -z "$__lf_bin" ] || PATH="$__lf_bin:$PATH" ;; esac
-  [ -z "$__lf_ran" ] || printf '\e]133;D;%s\a' "$__lf_code"
+  [ -z "$__lf_ran" ] || printf '\e]633;D;%s;%s\a' "$__lf_code" "$__lf_nonce"
   __lf_ran=
   __lf_escape "$PWD"
-  printf '\e]633;P;Cwd=%s;%s\a\e]133;A\a' "$__lf_out" "$__lf_nonce"
+  printf '\e]633;P;Cwd=%s;%s\a\e]633;A;%s\a' "$__lf_out" "$__lf_nonce" "$__lf_nonce"
   __lf_ready=1
 }
 
@@ -43,7 +43,7 @@ __lf_debug() {
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line#*[[:space:]]}"
     __lf_escape "${line#"${line%%[![:space:]]*}"}"
-    printf '\e]633;E;%s;%s\a\e]133;C\a' "$__lf_out" "$__lf_nonce"
+    printf '\e]633;E;%s;%s\a\e]633;C;%s\a' "$__lf_out" "$__lf_nonce" "$__lf_nonce"
   fi
 }
 

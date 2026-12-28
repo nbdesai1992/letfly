@@ -1,9 +1,8 @@
 import { useSyncExternalStore } from 'react'
-import type { Bridge } from '../core/bridge'
+import type { AppEvent, Bridge } from '../core/bridge'
 import * as D from '../core/desk'
 import type { Command } from '../core/keys'
 import { cut } from '../core/names'
-import { claudeLine } from '../core/paste'
 import type { TermInfo } from '../core/protocol'
 import { FONT_MAX, FONT_MIN, freshState, type Settings } from '../core/state'
 import { baseName, join, parent, type Entry } from '../core/tree'
@@ -172,8 +171,8 @@ export async function newTerminal(o: Start): Promise<string | null> {
   // Only ever seen right after an update, when macOS checks the new version.
   const slow = window.setTimeout(() => say('Getting ready. macOS checks a new version the first time it runs.'), 700)
   try {
-    const info = await app.create({ id, cwd: o.cwd, ...(o.claude ? { launch: claudeLine(o.message ?? '') } : {}) })
     const task = o.message?.trim() ? cut(o.message, 40) : undefined
+    const info = await app.create({ id, cwd: o.cwd, ...(o.claude ? { claude: o.message ?? '' } : {}), ...(task ? { task } : {}) })
     set({ terms: { ...state.terms, [id]: { ...info, since: Date.now(), ...(task ? { task } : {}) } } })
     const placed = D.place(state.desk, id, o.near ?? state.desk.focus)
     // A full desk is left alone. The new terminal opens over it instead.
@@ -357,7 +356,29 @@ export const hereOr = (): string => {
 
 // ------------------------------------------------------------------ starting up
 
+function hear(e: AppEvent): void {
+  if (e.t === 'info') {
+    const t = state.terms[e.id]
+    if (!t) return
+    const since = e.patch.running !== undefined && e.patch.running !== t.running ? Date.now() : t.since
+    set({ terms: { ...state.terms, [e.id]: { ...t, ...e.patch, since } } })
+  } else if (e.t === 'exit') gone([e.id])
+  else if (e.t === 'lost') {
+    gone(e.ids)
+    say(`${e.ids.length === 1 ? 'A terminal' : `${e.ids.length} terminals`} stopped unexpectedly.`)
+  } else if (e.t === 'again') {
+    const terms = { ...state.terms }
+    for (const t of e.terms) terms[t.id] = { ...t, since: Date.now(), ...(terms[t.id]?.task ? { task: terms[t.id]!.task } : {}) }
+    set({ terms })
+    if (e.restarted) say(`${e.terms.length === 1 ? 'A terminal' : `${e.terms.length} terminals`} stopped unexpectedly. The folder and text are back, in a new shell.`)
+  } else if (e.t === 'files') void load(e.dir).then(rewatch)
+  else if (e.t === 'full') set({ full: e.on })
+}
+
 export async function begin(): Promise<{ test: boolean }> {
+  // Listen before asking, so nothing said in between is missed.
+  const early: AppEvent[] = []
+  app.on((e) => (state.ready ? hear(e) : early.push(e)))
   const s = await app.start()
   const terms: Record<string, Term> = {}
   for (const t of s.terms) terms[t.id] = { ...t, since: Date.now(), ...(s.state.terms[t.id]?.task ? { task: s.state.terms[t.id]!.task } : {}) }
@@ -365,19 +386,7 @@ export async function begin(): Promise<{ test: boolean }> {
     ready: true, home: s.home, shells: s.shells, roots: s.state.roots, open: s.state.open, side: s.state.side, settings: s.state.settings,
     terms, desk: D.reconcile(s.state.desk, Object.keys(terms)), full: await app.windowFull()
   })
-  app.on((e) => {
-    if (e.t === 'info') {
-      const t = state.terms[e.id]
-      if (!t) return
-      const since = e.patch.running !== undefined && e.patch.running !== t.running ? Date.now() : t.since
-      set({ terms: { ...state.terms, [e.id]: { ...t, ...e.patch, since } } })
-    } else if (e.t === 'exit') gone([e.id])
-    else if (e.t === 'lost') {
-      gone(e.ids)
-      say(`${e.ids.length === 1 ? 'A terminal' : `${e.ids.length} terminals`} stopped unexpectedly.`)
-    } else if (e.t === 'files') void load(e.dir).then(rewatch)
-    else if (e.t === 'full') set({ full: e.on })
-  })
+  for (const e of early) hear(e)
   if (state.side === 'ex') await Promise.all(state.open.map(load)).then(rewatch)
   setInterval(() => set({ now: Date.now() }), 20_000)
   return { test: s.test }

@@ -76,17 +76,20 @@ test('a terminal printing without end harms nothing', async ({ app }) => {
   const t = await echoes(app, a, 60)
   await sleep(4000)
   const m2 = mem(parts(app))
-  // And on screen: it can still be stopped.
+  // And on screen: other terminals still open, and it can still be stopped.
   await app.page.evaluate((x) => (window as any).lf.toDesk(x), loud)
   await sleep(800)
+  const n0 = performance.now()
+  await app.shell(app.home)
+  const beside = performance.now() - n0
   await app.page.locator(`.pane[data-pane="${loud}"] .xterm-helper-textarea`).focus()
   const t0 = performance.now()
   await app.page.keyboard.press('Control+c')
   await app.page.waitForFunction((x) => !(window as any).lf.get().terms[x].running, loud)
   const stop = performance.now() - t0
   const worst = t.at(-1)!
-  const ok = worst < 100 && m2 - m1 < 60 && t.length >= 57
-  keep('yes in the background', 'stays responsive, memory stops growing', `typing ${worst.toFixed(0)} ms at worst, memory ${m2 - m1 >= 0 ? '+' : ''}${(m2 - m1).toFixed(0)} MB over ${(60 * 0.05 + 4).toFixed(0)} s, Control+C took ${stop.toFixed(0)} ms`, ok)
+  const ok = worst < 100 && m2 - m1 < 60 && t.length >= 57 && beside < 2000
+  keep('yes in the background', 'stays responsive, memory stops growing', `typing ${worst.toFixed(0)} ms at worst, memory ${m2 - m1 >= 0 ? '+' : ''}${(m2 - m1).toFixed(0)} MB over ${(60 * 0.05 + 4).toFixed(0)} s, new terminal beside it in ${beside.toFixed(0)} ms, Control+C took ${stop.toFixed(0)} ms`, ok)
   expect(ok).toBe(true)
 })
 

@@ -19,13 +19,13 @@ function __lf_prompt --on-event fish_prompt
     if test -n "$__lf_bin"; and test "$PATH[1]" != "$__lf_bin"
         set -gx PATH $__lf_bin (string match -v -- $__lf_bin $PATH)
     end
-    printf '\e]633;P;Cwd=%s;%s\a\e]133;A\a' (__lf_escape $PWD) $__lf_nonce
+    printf '\e]633;P;Cwd=%s;%s\a\e]633;A;%s\a' (__lf_escape $PWD) $__lf_nonce $__lf_nonce
 end
 
 function __lf_preexec --on-event fish_preexec
-    printf '\e]633;E;%s;%s\a\e]133;C\a' (__lf_escape "$argv[1]") $__lf_nonce
+    printf '\e]633;E;%s;%s\a\e]633;C;%s\a' (__lf_escape "$argv[1]") $__lf_nonce $__lf_nonce
 end
 
 function __lf_postexec --on-event fish_postexec
-    printf '\e]133;D;%s\a' $status
+    printf '\e]633;D;%s;%s\a' $status $__lf_nonce
 end

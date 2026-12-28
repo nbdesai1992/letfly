@@ -41,6 +41,10 @@ describe('what shells report', () => {
     expect(parse133('D')).toEqual({ kind: 'finished', code: null })
     expect(parse133('D;x')).toEqual({ kind: 'finished', code: null })
     expect(parse133('Z')).toBeNull()
+    expect(parse633('A;n1', 'n1')).toEqual({ kind: 'prompt' })
+    expect(parse633('C;n1', 'n1')).toEqual({ kind: 'started' })
+    expect(parse633('D;3;n1', 'n1')).toEqual({ kind: 'finished', code: 3 })
+    for (const forged of ['A', 'A;', 'C;n2', 'D;3', 'D;3;n2']) expect(parse633(forged, 'n1')).toBeNull()
   })
   it('reads commands and folders only with the right nonce', () => {
     expect(parse633('E;echo a\\x3b b\\\\c;n1', 'n1')).toEqual({ kind: 'command', text: 'echo a; b\\c' })

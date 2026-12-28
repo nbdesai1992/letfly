@@ -30,6 +30,12 @@ export class Store {
   flush(): void {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    writeWhole(this.path, JSON.stringify(this.state, null, 1))
+    try {
+      writeWhole(this.path, JSON.stringify(this.state, null, 1))
+    } catch {
+      // A full disk, most likely. Keep going and try again soon.
+      this.timer = setTimeout(() => this.flush(), 5000)
+      this.timer.unref()
+    }
   }
 }

@@ -18,7 +18,7 @@ export class HostClient {
     private sock: Socket
   ) {}
 
-  static open(record: HostRecord, timeout = 3000): Promise<HostClient> {
+  static open(record: HostRecord, timeout = 8000): Promise<HostClient> {
     return new Promise((resolve, reject) => {
       const sock = connect(record.socketPath)
       const c = new HostClient(record, sock)
@@ -42,7 +42,15 @@ export class HostClient {
         else reject(new Error('the terminal host refused'))
       })
       sock.on('data', (chunk) => {
-        for (const f of reader.push(chunk)) {
+        let frames
+        try {
+          frames = reader.push(chunk)
+        } catch {
+          // We lost our place in the stream. Start a new connection.
+          sock.destroy()
+          return
+        }
+        for (const f of frames) {
           if (f.kind === 'data') {
             c.onData(f.id, f.bytes)
             continue

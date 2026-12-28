@@ -74,12 +74,44 @@ test('a terminal that ends leaves the desk, and a host that dies says so', async
   const b = await app.shell(app.dir('blog'))
   await app.run(a, 'exit')
   await expect.poll(() => app.desk()).toBe(b)
+  await app.run(b, 'echo words-before')
+  await expect.poll(() => { const f = join(app.data, 'screens', `${b}.txt`); return existsSync(f) && readFileSync(f, 'utf8').includes('\nwords-before') }, { timeout: 25_000 }).toBe(true)
   for (const pid of app.hostPids()) process.kill(pid, 'SIGKILL')
   await expect(app.page.locator('.note')).toContainText('stopped unexpectedly')
-  await expect.poll(() => app.desk()).toBe('')
-  const c = await app.shell(app.home)
-  await app.run(c, 'echo fine')
-  await expect.poll(() => app.text(c)).toContain('\nfine')
+  // It is back where it was, with its text, in a new shell.
+  expect(await app.desk()).toBe(b)
+  await expect.poll(() => app.text(b)).toMatch(/words-before[\s\S]*Restarted[\s\S]*blog >/)
+  await app.run(b, 'echo fine')
+  await expect.poll(() => app.text(b)).toContain('\nfine')
+})
+
+test('clicking the Dock icon while starting up loses nothing', async ({ app }) => {
+  await app.open()
+  const ids = [await app.shell(app.dir('importer')), await app.shell(app.dir('blog')), await app.shell(app.home)]
+  const desk = await app.desk()
+  await app.page.waitForTimeout(300)
+  await app.quit()
+  for (const pid of app.hostPids()) process.kill(pid, 'SIGKILL')
+  await new Promise((r) => setTimeout(r, 200))
+  // The same call the Dock makes, repeated from the first moment.
+  const again = new App(app.home, app.data, { LETFLY_TEST_EAGER: '1' })
+  await again.open()
+  expect(await again.desk()).toBe(desk)
+  expect(await again.state((s) => Object.keys(s.terms).length)).toBe(ids.length)
+  await again.quit()
+})
+
+test('the interface crashing leaves the programs running, and comes back', async ({ app }) => {
+  await app.open()
+  const a = await app.shell(app.home)
+  await app.run(a, 'i=0; while :; do i=$((i+1)); echo n$i; sleep 0.02; done')
+  await expect.poll(() => app.text(a)).toContain('\nn5')
+  const pid = await app.state((s) => Object.values(s.terms)[0]!.pid)
+  const back = app.page.waitForEvent('load').catch(() => {})
+  await app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.forcefullyCrashRenderer())
+  await back
+  await expect.poll(() => app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript("window.lf ? Object.values(window.lf.get().terms).map((t) => t.pid).join() + '|' + (window.lf.text(Object.keys(window.lf.get().terms)[0]) || '').includes('n5') : ''")), { timeout: 15_000 }).toBe(`${pid}|true`)
+  app.errors.length = 0
 })
 
 test('a second launch brings the first one forward', async ({ app }) => {

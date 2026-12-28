@@ -19,10 +19,10 @@ __lf_precmd() {
   local REPLY
   # Your own startup files may have put other folders first since the last prompt.
   [[ -z "$__lf_bin" || "$path[1]" == "$__lf_bin" ]] || path=("$__lf_bin" "${(@)path:#$__lf_bin}")
-  [[ -z "$__lf_ran" ]] || builtin printf '\e]133;D;%s\a' "$code"
+  [[ -z "$__lf_ran" ]] || builtin printf '\e]633;D;%s;%s\a' "$code" "$__lf_nonce"
   __lf_ran=
   __lf_escape "$PWD"
-  builtin printf '\e]633;P;Cwd=%s;%s\a\e]133;A\a' "$REPLY" "$__lf_nonce"
+  builtin printf '\e]633;P;Cwd=%s;%s\a\e]633;A;%s\a' "$REPLY" "$__lf_nonce" "$__lf_nonce"
 }
 
 __lf_preexec() {
@@ -30,7 +30,7 @@ __lf_preexec() {
   local REPLY
   __lf_ran=1
   __lf_escape "$1"
-  builtin printf '\e]633;E;%s;%s\a\e]133;C\a' "$REPLY" "$__lf_nonce"
+  builtin printf '\e]633;E;%s;%s\a\e]633;C;%s\a' "$REPLY" "$__lf_nonce" "$__lf_nonce"
 }
 
 typeset -ga precmd_functions preexec_functions

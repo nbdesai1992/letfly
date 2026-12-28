@@ -43,6 +43,8 @@ export interface CreateOptions {
   shell?: string
   /** A command typed into the shell once it is ready. */
   launch?: string
+  /** Start Claude Code once the shell is ready, with this as its first message, or none. */
+  claude?: string
   /** Old text to show above a fresh shell, after a reboot. */
   restore?: string
 }
@@ -50,9 +52,11 @@ export interface CreateOptions {
 export type ToHost =
   | { t: 'hello'; v: number; token: string }
   | { t: 'create'; rq: number; opts: CreateOptions }
-  | { t: 'attach'; id: string }
+  /** `n` comes back with the snapshot, so a late one for an earlier look is told apart. */
+  | { t: 'attach'; id: string; n?: number }
   | { t: 'detach'; id: string }
-  | { t: 'write'; id: string; data: string }
+  /** With `raw`, each character is one byte. */
+  | { t: 'write'; id: string; data: string; raw?: boolean }
   | { t: 'resize'; id: string; cols: number; rows: number }
   | { t: 'ack'; id: string; bytes: number }
   | { t: 'close'; id: string }
@@ -74,7 +78,7 @@ export type FromHost =
   | { t: 'refused'; reason: string }
   | { t: 'created'; re: number; info: TermInfo }
   | { t: 'failed'; re: number; error: string }
-  | { t: 'snapshot'; id: string; cols: number; rows: number; data: string }
+  | { t: 'snapshot'; id: string; n?: number; cols: number; rows: number; data: string }
   | { t: 'info'; id: string; patch: Partial<TermInfo> }
   | { t: 'bell'; id: string }
   | { t: 'exit'; id: string; code: number }

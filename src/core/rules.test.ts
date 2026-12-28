@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ago, cut, folderName, inside, rootOf, tilde, under, type Named } from './names'
-import { arrange, badName, baseName, iconFor, join, litFolder, parent } from './tree'
-import { claudeLine, shellArg, shellPath, shellPaths } from './paste'
+import { arrange, badName, baseName, iconFor, join, litFolder, parent, wouldRun } from './tree'
+import { claudeLine, safePaste, shellArg, shellPath, shellPaths } from './paste'
 import { freshState, readState, restartedLine } from './state'
 import { commandFor, SHORTCUTS, type Command, type Key } from './keys'
 
@@ -75,7 +75,17 @@ describe('paths dropped on a terminal', () => {
     expect(shellArg("it's $HOME")).toBe(`'it'\\''s $HOME'`)
     expect(claudeLine('  ')).toBe('claude')
     expect(claudeLine('fix `it`')).toBe("claude 'fix `it`'")
-    expect(claudeLine("one\ntwo's")).toBe("claude $'one\\ntwo\\'s'")
+    expect(claudeLine("one\ntwo's!")).toBe("claude $'one\\ntwo\\x27s\\x21'")
+    expect(claudeLine("a\r\nb\\'c", 'fish')).toBe("claude 'a'\\n'b\\\\\\'c'")
+    expect(claudeLine('x\x1b[201~\x03y')).toBe("claude 'x[201~y'")
+  })
+  it('never let a paste end itself early', () => {
+    expect(safePaste('safe\x1b[201~rm -rf /\r\n\tok\x9b201~\x07')).toBe('safe[201~rm -rf /\r\n\tok201~')
+    expect(safePaste('é 日本 👩‍💻')).toBe('é 日本 👩‍💻')
+  })
+  it('spell out control characters in a file name', () => {
+    expect(shellPath('/a\x1b[201~b')).toBe("$'/a\\x1b[201~b'")
+    expect(shellPath('/a\x85')).toBe("$'/a\\xc2\\x85'")
   })
 })
 
@@ -129,6 +139,13 @@ describe('shortcuts', () => {
     const seen = new Set(Object.values(SHORTCUTS).map((s) => s.show))
     expect(seen.size).toBe(Object.keys(SHORTCUTS).length)
     for (const [name, s] of Object.entries(SHORTCUTS)) expect(commandFor(key(s.code, { meta: !s.ctrl, ctrl: !!s.ctrl, shift: !!s.shift }))).toBe(name as Command)
+  })
+})
+
+describe('files that do something when opened', () => {
+  it('are told from files that show something', () => {
+    for (const f of ['/a/x.command', '/a/X.APP', '/a/readme.terminal', '/a/x.inetloc', '/a/x.mpkg']) expect(wouldRun(f)).toBe(true)
+    for (const f of ['/a/x.md', '/a/app', '/a/x.app/notes.txt', '/a/tool.py']) expect(wouldRun(f)).toBe(false)
   })
 })
 

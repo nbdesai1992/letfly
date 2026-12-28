@@ -8,10 +8,12 @@ export interface Bridge {
   start(): Promise<{ state: AppState; terms: TermInfo[]; home: string; shells: string[]; test: boolean }>
   save(patch: Partial<AppState>): void
 
-  create(o: { id: string; cwd: string; launch?: string }): Promise<TermInfo>
-  attach(id: string): void
+  /** With `claude`, starts Claude Code with that first message, which may be empty. */
+  create(o: { id: string; cwd: string; claude?: string; task?: string }): Promise<TermInfo>
+  attach(id: string, n: number): void
   detach(id: string): void
-  write(id: string, data: string): void
+  /** With `raw`, each character is one byte. */
+  write(id: string, data: string, raw?: boolean): void
   resize(id: string, cols: number, rows: number): void
   ack(id: string, bytes: number): void
   closeTerm(id: string): void
@@ -34,10 +36,12 @@ export interface Bridge {
 
 export type AppEvent =
   | { t: 'info'; id: string; patch: Partial<TermInfo> }
-  | { t: 'snapshot'; id: string; cols: number; rows: number; data: string }
+  | { t: 'snapshot'; id: string; n?: number; cols: number; rows: number; data: string }
   | { t: 'bell'; id: string }
   | { t: 'exit'; id: string; code: number }
   | { t: 'lost'; ids: string[] }
+  /** These need drawing again. With `restarted`, their programs ended and the shells are new. */
+  | { t: 'again'; terms: TermInfo[]; restarted: boolean }
   | { t: 'files'; dir: string }
   | { t: 'command'; command: Command }
   | { t: 'full'; on: boolean }

@@ -47,3 +47,7 @@ export function iconFor(name: string): Icon {
   if (/\.(tsx?|jsx?|mjs|cjs|py|rb|go|rs|c|h|cpp|java|kt|swift|sh|zsh|bash|fish|css|scss|html|vue|svelte|sql)$/i.test(name)) return 'code'
   return 'text'
 }
+
+/** Kinds of file that do something when opened, rather than show something. */
+export const wouldRun = (path: string): boolean =>
+  /\.(app|command|tool|terminal|workflow|action|scpt|scptd|applescript|pkg|mpkg|dmg|iso|jar|inetloc|fileloc|ftploc|afploc|vncloc|webloc|url|prefpane|kext|plugin|qlgenerator|saver|mobileconfig|configprofile|shortcut)$/i.test(path)
