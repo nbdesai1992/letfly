@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, screen, shell, systemPreferences } from 'electron'
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { BRAND } from '../brand'
@@ -7,6 +7,7 @@ import type { AppEvent } from '../core/bridge'
 import type { Command } from '../core/keys'
 import { folderName } from '../core/names'
 import { Restarts } from '../core/steady'
+import { describe } from '../core/trouble'
 import { queue } from '../core/turns'
 import type { Resume, TermInfo, ToHost } from '../core/protocol'
 import { MIN_HEIGHT, MIN_WIDTH, readState, restartedLine, type AppState } from '../core/state'
@@ -19,6 +20,20 @@ import { readTrace } from './trace'
 const TEST = !!process.env.LETFLY_TEST
 if (process.env.LETFLY_DATA) app.setPath('userData', process.env.LETFLY_DATA)
 app.setName(BRAND.name)
+
+/**
+ * A mistake of ours should never put up an error box, or stop you from quitting.
+ * It is noted in a file on this Mac: where in our code it happened, and nothing else.
+ */
+function trouble(e: unknown): void {
+  const what = describe(e)
+  if (!what) return
+  try {
+    appendFileSync(join(app.getPath('userData'), 'errors.log'), `${new Date().toISOString()} ${app.getVersion()} ${what}\n`, { mode: 0o600 })
+  } catch {}
+}
+process.on('uncaughtException', trouble)
+process.on('unhandledRejection', trouble)
 
 // A second launch brings the first one forward.
 if (!app.requestSingleInstanceLock()) app.exit(0)

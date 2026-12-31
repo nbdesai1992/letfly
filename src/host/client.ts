@@ -4,6 +4,15 @@ import type { HostRecord } from './server'
 
 type Wait = { ok: (m: FromHost) => void; no: (e: Error) => void }
 
+/**
+ * Close a connection for good. Stop reading first: when output arrives in the same
+ * moment a socket is destroyed, Node throws an error that nothing can catch.
+ */
+export function hangUp(sock: Socket): void {
+  sock.pause()
+  sock.destroy()
+}
+
 /** The host is there, and says nothing. Any other failure means it is gone. */
 export class Unanswered extends Error {}
 
@@ -31,7 +40,7 @@ export class HostClient {
       const reader = new FrameReader<FromHost>()
       let ready = false
       const timer = setTimeout(() => {
-        sock.destroy()
+        hangUp(sock)
         reject(new Unanswered('the terminal host did not answer'))
       }, timeout)
       sock.setNoDelay(true)
@@ -53,7 +62,7 @@ export class HostClient {
           frames = reader.push(chunk)
         } catch {
           // We lost our place in the stream. Start a new connection.
-          sock.destroy()
+          hangUp(sock)
           return
         }
         c.onHeard()
@@ -118,6 +127,6 @@ export class HostClient {
   }
 
   close(): void {
-    this.sock.destroy()
+    hangUp(this.sock)
   }
 }

@@ -129,7 +129,30 @@ export class App {
   }
 
   async quit(): Promise<void> {
-    await this.electron.close().catch(() => {})
+    let pid = 0
+    try {
+      pid = this.electron.process().pid!
+    } catch {
+      // It has quit already.
+      return
+    }
+    const closed = await Promise.race([this.electron.close().then(() => true, () => true), new Promise<false>((r) => setTimeout(() => r(false), 12_000))])
+    if (closed) return
+    // An app that will not quit is a bug. Keep what it was doing, then end it.
+    const note = `test-results/hang-${pid}.txt`
+    let seen = ''
+    for (const cmd of [`/bin/ps -o pid,stat,etime,command -p ${pid}`, `/usr/bin/sample ${pid} 1 -mayDie`, `/bin/ps -axo pid,ppid,stat,command | grep ${pid}`]) {
+      try {
+        seen += `$ ${cmd}\n${execSync(cmd, { encoding: 'utf8', timeout: 15_000 })}\n`
+      } catch (e) {
+        seen += `$ ${cmd}\n${String(e).slice(0, 300)}\n`
+      }
+    }
+    writeFileSync(note, seen)
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {}
+    throw new Error(`the app did not quit. See ${note}`)
   }
 
   /** Put the stand-in for Claude Code on the path. */
@@ -188,6 +211,8 @@ export class App {
   async end(): Promise<void> {
     opened.delete(this)
     await this.quit()
+    const log = join(this.data, 'errors.log')
+    if (existsSync(log)) this.errors.push(readFileSync(log, 'utf8'))
     for (const pid of this.hostPids()) {
       // Shells first, so nothing a test started is left behind.
       const kids = execSync(`/bin/ps -axo pid=,ppid= | awk '$2==${pid}{print $1}'`, { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number)
@@ -210,7 +235,10 @@ export const test = base.extend<{ app: App; tidy: void }>({
   tidy: [
     async ({}, use) => {
       await use()
-      for (const a of opened) await a.end()
+      for (const a of opened) {
+        await a.end()
+        expect(a.errors, 'errors in a second copy').toEqual([])
+      }
     },
     { auto: true }
   ],

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { PROTOCOL, FrameReader, frameData, frameJson, type CreateOptions, type FromHost, type ToHost } from '../core/protocol'
 import { BEAT } from '../core/steady'
+import { hangUp } from './client'
 import { Feeder } from './feeder'
 import { HostTerm, type Colors } from './term'
 import { baseEnv, loginShell, shellStart } from './env'
@@ -153,7 +154,7 @@ export class HostServer {
     const reader = new FrameReader<ToHost>()
     this.clients.add(c)
     this.maybeLeave()
-    const kick = setTimeout(() => !c.ok && sock.destroy(), 5000)
+    const kick = setTimeout(() => !c.ok && hangUp(sock), 5000)
     sock.setNoDelay(true)
     sock.on('data', (chunk) => {
       let frames
@@ -161,7 +162,7 @@ export class HostServer {
         frames = reader.push(chunk)
       } catch {
         // We have lost our place in the stream. Nothing after this can be trusted.
-        sock.destroy()
+        hangUp(sock)
         return
       }
       for (const f of frames) {
