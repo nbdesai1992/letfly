@@ -4,7 +4,7 @@ import { fitNote } from './note'
 import { brief, clock, counts, dur, headline, markOf, nextUp, queue, status, type Turn } from './turns'
 import { AT_END, Eyes, FULL_SCREEN, type Look } from './unread'
 
-const agent = (st: AgentState, at = 0, more: Partial<Agent> = {}): Agent => ({ session: 's', file: '', st, at, asked: null, askedAt: null, title: null, why: null, left: 0, note: null, approx: false, ...more })
+const agent = (st: AgentState, at = 0, more: Partial<Agent> = {}): Agent => ({ session: 's', file: '', st, at, asked: null, askedAt: null, title: null, why: null, left: 0, note: null, broke: false, old: false, approx: false, ...more })
 const t = (id: string, st?: AgentState, at = 0, more: Partial<Agent> = {}): Turn => ({ id, running: st ? 'claude' : null, agent: st ? agent(st, at, more) : null, rang: null })
 
 describe('whose turn it is', () => {

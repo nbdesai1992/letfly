@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, screen, shell, systemPreferences } from 'electron'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -61,6 +61,8 @@ function count(): void {
   app.dock?.setBadge(n ? String(n) : '')
 }
 
+const notices = new Set<Notification>()
+
 /** Only for a terminal that needs you, and only when you are somewhere else. */
 function notify(id: string): void {
   const t = hosts.terms.find((x) => x.id === id)
@@ -69,6 +71,9 @@ function notify(id: string): void {
   const body = t.agent?.why ?? ''
   if (TEST) return void opened.push(`note: ${title}. ${body}`)
   const n = new Notification({ title, body })
+  // Kept until it is gone, or a late click would find nothing listening.
+  notices.add(n)
+  n.on('close', () => notices.delete(n))
   n.on('click', () => {
     openWindow()
     app.focus({ steal: true })
@@ -173,6 +178,8 @@ ipcMain.handle('create', async (_e, o: { id: string; cwd: string; claude?: strin
 })
 ipcMain.on('host', (_e, m: Extract<ToHost, { id: string }>) => hosts.of(m.id)?.send(m))
 ipcMain.on('restart', (_e, id: string) => hosts.restart(id))
+/** Seconds since anyone touched this Mac. */
+ipcMain.handle('idle', () => (TEST ? 0 : powerMonitor.getSystemIdleTime()))
 ipcMain.handle('trace', (_e, id: string) => {
   const t = hosts.terms.find((x) => x.id === id)
   // Only ever the file that the terminal's own session named.

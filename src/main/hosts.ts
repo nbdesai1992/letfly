@@ -216,9 +216,11 @@ export class Hosts {
   /** The line went dead. If the host is still there, pick it up again. If not, say what was lost. */
   private async again(rec: HostRecord, had: string[], first: boolean): Promise<void> {
     let lost = had
+    let silent = false
     for (let i = 0; i < 4 && had.length && alive(rec.pid); i++) {
-      const c = await HostClient.open(rec, 3000).catch(() => null)
+      const c = await HostClient.open(rec, 3000).catch((e: unknown) => ((silent = e instanceof Unanswered), null))
       if (c) {
+        silent = false
         this.join(c)
         if (first) this.primary ??= c
         lost = had.filter((id) => !c.terms.has(id))
@@ -226,6 +228,13 @@ export class Hosts {
         break
       }
       await sleep(150)
+    }
+    // Still there, and saying nothing. Its terminals may be alive, so wait for it and do not start them twice.
+    if (silent && alive(rec.pid)) {
+      this.quiet.set(rec.hostId, { ...rec, ids: had })
+      this.onSilent(had, true)
+      void this.reach({ ...rec, ids: had })
+      return
     }
     if (!alive(rec.pid)) this.strike(rec)
     if (lost.length) this.onLost(lost)

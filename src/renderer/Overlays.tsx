@@ -35,7 +35,7 @@ function itemsFor(on: MenuState['on']): Item[] {
     return [
       onDesk(get().desk, on.id) ? { m: 'tbg', label: 'Send to Background', run: () => toBackground(on.id) } : { m: 'tdesk', label: 'Put on Desk', run: () => toDesk(on.id) },
       ...(st === 'read' || st === 'done' ? [{ m: 'tun', label: 'Mark as Unread', run: () => markUnread(on.id) }] : []),
-      ...(st === 'back' || st === 'read' ? [{ m: 'tdone', label: 'Mark as Done', run: () => app.mark(on.id, 'done') }] : []),
+      ...(st === 'back' || st === 'read' || t?.agent?.broke ? [{ m: 'tdone', label: 'Mark as Done', run: () => app.mark(on.id, 'done') }] : []),
       null,
       { m: 'tclose', label: t && ['work', 'ask'].includes(markOf(t)) ? 'Stop and Close' : 'Close Terminal', run: () => askClose(on.id) },
       ...(t?.agent?.approx ? [null, { m: 'about', label: 'Status is approximate. Why?', run: () => set({ sheet: { kind: 'approx' } }) }] : [])

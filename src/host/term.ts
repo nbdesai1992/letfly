@@ -4,7 +4,7 @@ import * as pty from 'node-pty'
 import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
-import { isClaudeTitle, Tracker, type Agent, type ClaudeEvent, type News } from '../core/agent'
+import { isClaudeTitle, Sessions, type Agent, type ClaudeEvent, type News } from '../core/agent'
 import { cut } from '../core/names'
 import { fitNote } from '../core/note'
 import type { CommandRecord, CreateOptions, TermInfo } from '../core/protocol'
@@ -75,7 +75,8 @@ export class HostTerm implements Feedable {
   private saidAt = 0
   private launch: string | undefined
   private launching: NodeJS.Timeout | null = null
-  private tracker = new Tracker()
+  private tracker = new Sessions()
+  private followed = new Map<string, Follower>()
   private follow: Follower | null = null
   private noting: NodeJS.Timeout | null = null
   private closing_words: string | undefined
@@ -316,7 +317,8 @@ export class HostTerm implements Feedable {
       const open = this.commands.at(-1)
       if (open && open.ms === null) open.ms = Date.now() - open.at
       // Nothing runs behind a prompt, so a session that never said goodbye is over too.
-      if (this.tracker.gone()) this.report(null)
+      const cutOff = this.tracker.gone(Date.now())
+      this.report(cutOff)
       this.set({ running: null, ready: true })
       // Not yet: until the shell listens for keys itself, the system keeps only the first 1,024 characters.
       if (this.launch !== undefined) this.launching ??= setTimeout(() => this.typeLaunch(), 500)
@@ -339,16 +341,30 @@ export class HostTerm implements Feedable {
   /** One event from Claude Code, through its own hooks. */
   event(e: ClaudeEvent): void {
     const news = this.tracker.event(e, Date.now())
-    const a = this.tracker.agent
-    if (a?.file && this.follow?.path !== a.file) this.follow = new Follower(a.file, String(e.cwd ?? this.info.cwd))
-    if (!a) this.follow = null
+    this.followFile()
     const name = e.hook_event_name
+    // The words of the session before are not this one's.
+    if (name === 'SessionStart' && e.source !== 'compact') this.closing_words = undefined
     this.closing_words = name === 'Stop' && typeof e.last_assistant_message === 'string' ? e.last_assistant_message : name === 'UserPromptSubmit' ? undefined : this.closing_words
     this.note()
     this.report(news)
     // Its file can lag behind its events, so look now and again shortly.
     this.noteSoon(name === 'PostToolUse' ? 1500 : 60)
     if (name === 'Stop' || name === 'UserPromptSubmit') setTimeout(() => this.noteSoon(0), 1200).unref()
+  }
+
+  /** Read the file of whichever session is on show. */
+  private followFile(): void {
+    const file = this.tracker.agent?.file
+    if (!file) {
+      this.follow = null
+      return
+    }
+    if (this.follow?.path === file) return
+    this.follow = this.followed.get(file) ?? new Follower(file, this.info.cwd)
+    this.followed.delete(file)
+    this.followed.set(file, this.follow)
+    if (this.followed.size > 4) this.followed.delete(this.followed.keys().next().value!)
   }
 
   markAs(as: 'seen' | 'unread' | 'done'): void {
@@ -361,10 +377,12 @@ export class HostTerm implements Feedable {
     const r = this.info.resume
     if (!r || this.info.running || !/^[0-9a-f-]{36}$/i.test(r.session)) return
     this.set({ resume: null })
-    this.reply(`claude --resume ${r.session}\r`)
+    // Anything half typed is taken away first, or it would become part of the command.
+    this.reply(`\x05\x15claude --resume ${r.session}\r`)
   }
 
   private report(news: News): void {
+    this.followFile()
     this.set({ agent: this.tracker.agent, rang: this.tracker.rang })
     if (news) this.on.news(this, news)
   }
@@ -399,12 +417,17 @@ export class HostTerm implements Feedable {
   memo(): { cwd: string; agent: Pick<Agent, 'session' | 'title'> | null } {
     const a = this.tracker.agent
     // A session nobody asked anything in has nothing to go back to.
-    return { cwd: this.info.cwd, agent: a?.asked && !a.approx ? { session: a.session, title: a.title } : this.info.resume }
+    return { cwd: this.info.cwd, agent: a && (a.asked || a.old) && !a.approx ? { session: a.session, title: a.title } : this.info.resume }
   }
 
   /** For shells that do not report: see what is in front, and where the shell is. */
   private async look(): Promise<void> {
     if (this.gone) return
+    const late = this.tracker.tick(Date.now(), /^[✳✻✶✢]/.test(this.info.title))
+    if (late) {
+      this.note()
+      this.report(late)
+    }
     if (!this.sawMarks) {
       const front = this.proc.process
       this.set({ running: front && basename(front) !== this.info.shell && !front.startsWith('-') ? basename(front) : null })
@@ -429,7 +452,9 @@ export class HostTerm implements Feedable {
         any = true
       }
     }
-    if (any) this.on.info(this, changed)
+    // Claude changes its title every second. Nobody outside needs to hear that.
+    delete changed.title
+    if (any && Object.keys(changed).length) this.on.info(this, changed)
   }
 
   // ---------------------------------------------------------------- what a window asks

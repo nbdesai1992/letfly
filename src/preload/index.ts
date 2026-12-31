@@ -16,6 +16,7 @@ const bridge: Bridge = {
   left: (id) => ipcRenderer.send('host', { t: 'left', id }),
   mark: (id, as) => ipcRenderer.send('host', { t: 'mark', id, as }),
   resume: (id) => ipcRenderer.send('host', { t: 'resume', id }),
+  idle: () => ipcRenderer.invoke('idle'),
   trace: (id) => ipcRenderer.invoke('trace', id),
   commands: (id) => ipcRenderer.invoke('commands', id),
   theme: (c) => ipcRenderer.send('theme', c),

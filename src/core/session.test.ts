@@ -115,7 +115,7 @@ describe('a session file', () => {
   it('knows the recap and what is left on the list', () => {
     const t = readSession([user('go', 0), ...uses('TodoWrite', { todos: [{ content: 'old', status: 'pending' }] }, 1), ...uses('TodoWrite', { todos: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'in_progress' }] }, 2), JSON.stringify({ type: 'system', subtype: 'away_summary', content: 'We fixed it.' }), JSON.stringify({ type: 'custom-title', customTitle: 'Mine' })])
     expect(t).toMatchObject({ recap: 'We fixed it.', todo: ['b'], title: 'Mine' })
-    const u = readSession([user('go', 0), ...uses('TaskCreate', { subject: 'one' }, 1), ...uses('TaskCreate', { subject: 'two' }, 1), ...uses('TaskUpdate', { taskId: '1', status: 'completed' }, 2), ...uses('TaskUpdate', { taskId: '9', status: 'completed' }, 2)])
+    const u = readSession([user('go', 0), ...uses('TaskCreate', { subject: 'one' }, 1, { out: 'Task #4 created successfully: one' }), ...uses('TaskCreate', { subject: 'two' }, 1, { out: 'Task #5 created successfully: two' }), ...uses('TaskUpdate', { taskId: '4', status: 'completed' }, 2), ...uses('TaskUpdate', { taskId: '9', status: 'completed' }, 2)])
     expect(u.todo).toEqual(['two'])
   })
 })
@@ -167,6 +167,13 @@ describe('the question Claude ends with', () => {
     expect(question('All done.\n\nDo you want me to change it to `+`?')).toBe('Do you want me to change it to +?')
     expect(question('Two options: A and B. Which do you prefer?\n\nBoth are safe.')).toBe('Which do you prefer?')
     expect(question('and should I ship it?')).toBe('Should I ship it?')
+  })
+  it('is found quickly, however long the reply', () => {
+    const bullets = Array.from({ length: 400 }, (_, i) => `- point ${i} about the thing with no full stop at the end of the line`).join('\n')
+    const t0 = performance.now()
+    expect(question(bullets)).toBeNull()
+    expect(question(`${bullets}\nDo you want all of these?`)).toContain('want all of these?')
+    expect(performance.now() - t0).toBeLessThan(50)
   })
   it('is not a line from something it wrote, or one asked earlier', () => {
     expect(question('I wrote faq.md:\n\n- What is it?\n- How much does it cost?')).toBeNull()

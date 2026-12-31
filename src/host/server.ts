@@ -282,7 +282,8 @@ export class HostServer {
         this.terms.delete(x.info.id)
         this.writeRecord()
         for (const c of this.clients) c.watching.delete(x.info.id)
-        for (const kind of ['txt', 'json']) rmSync(join(this.savedDir, `${x.info.id}.${kind}`), { force: true })
+        if (this.saved.delete(x.info.id)) for (const kind of ['txt', 'json']) rmSync(join(this.savedDir, `${x.info.id}.${kind}`), { force: true })
+        this.memos.delete(x.info.id)
         this.tell({ t: 'exit', id: x.info.id, code })
         x.dispose()
         this.maybeLeave()
@@ -295,18 +296,22 @@ export class HostServer {
   }
 
   private memos = new Map<string, string>()
+  /** Terminals whose saved text this host wrote. Another host may hold one of the same name. */
+  private saved = new Set<string>()
 
   private saveScreens(): void {
     for (const [id, t] of this.terms) {
       const memo = JSON.stringify(t.memo())
       if (memo !== this.memos.get(id)) {
         this.memos.set(id, memo)
+        this.saved.add(id)
         try {
           writeWhole(join(this.savedDir, `${id}.json`), memo)
         } catch {}
       }
       if (!t.dirty) continue
       t.dirty = false
+      this.saved.add(id)
       try {
         writeWhole(join(this.savedDir, `${id}.txt`), t.words(SAVED_LINES))
       } catch {}

@@ -182,6 +182,12 @@ export class SessionReader {
     const m = obj(e.message)
     const results = arr(m.content).filter((b) => b.type === 'tool_result')
     for (const r of results) {
+      const task = this.tasks.get(str(r.tool_use_id))
+      const number = task && (/#(\d+)/.exec(textOf(r.content))?.[1] ?? null)
+      if (task && number) {
+        this.tasks.delete(str(r.tool_use_id))
+        this.tasks.set(number, task)
+      }
       const call = this.calls.get(str(r.tool_use_id))
       if (!call) continue
       // It never ran, so it neither worked nor failed.
@@ -246,7 +252,8 @@ export class SessionReader {
         continue
       }
       if (name === 'TaskCreate') {
-        this.tasks.set(String(this.tasks.size + 1), { text: str(input.subject), open: true })
+        // Its number comes back with the result. Until then it goes by the call.
+        this.tasks.set(str(b.id), { text: str(input.subject), open: true })
         continue
       }
       if (name === 'TaskUpdate') {
@@ -313,10 +320,14 @@ export function question(text: string): string | null {
   const paragraphs = text.trim().split(/\n\s*\n/)
   // Only the end counts. A question in the middle was usually answered.
   for (const p of paragraphs.slice(-2).reverse()) {
-    const plain = p.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`#>]+/g, '').replace(/\s+/g, ' ')
-    const found = plain.match(/[^.!?:]*[^.!?\s][^.!?]*\?/g)
+    const end = p.lastIndexOf('?')
+    if (end < 0) continue
+    // A question longer than this is not one we could show. Looking no further back also keeps this quick.
+    const plain = p.slice(Math.max(0, end - 300), end + 1).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`#>]+/g, '').replace(/\s+/g, ' ')
+    const from = Math.max(...['. ', '! ', '? ', ': '].map((m) => plain.lastIndexOf(m, plain.length - 2)))
+    const asks = plain.slice(from < 0 ? 0 : from + 2).trim()
     // Asked of you, and not a line from something it wrote for others.
-    if (found && /\b(you|your|shall I|should I|want me|okay to|ok to)\b/i.test(found.at(-1)!)) return found.at(-1)!.trim().replace(/^(?:and|so|or|but)\s+/i, '').replace(/^./, (c) => c.toUpperCase())
+    if (/\b(you|your|shall I|should I|want me|okay to|ok to)\b/i.test(asks)) return asks.replace(/^(?:and|so|or|but)\s+/i, '').replace(/^./, (c) => c.toUpperCase())
   }
   return null
 }

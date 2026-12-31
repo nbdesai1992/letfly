@@ -28,6 +28,8 @@ export interface Bridge {
   resume(id: string): void
   /** The story of a terminal's Claude session, from Claude Code's own record. */
   trace(id: string): Promise<Trace | null>
+  /** Seconds since anyone touched this Mac. */
+  idle(): Promise<number>
   commands(id: string): Promise<CommandRecord[]>
   theme(c: { fg: string; bg: string; cursor: string }): void
 

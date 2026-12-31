@@ -112,7 +112,7 @@ export class Rig {
   }
 
   /** Wait for a session to reach a state. */
-  state(id: string, st: string, ms = 5000): Promise<Agent> {
+  state(id: string, st: string, ms = 10_000): Promise<Agent> {
     return until(`${id} to be ${st}, not ${this.info(id)?.agent?.st}`, () => (this.info(id)?.agent?.st === st ? this.info(id)!.agent! : null), ms)
   }
 

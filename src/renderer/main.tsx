@@ -6,7 +6,7 @@ import { startDragging } from './drag'
 import { Stage } from './Desk'
 import { Explorer } from './Explorer'
 import { Card, Ghost, listenForMenus, Menu, Sheet, Tip } from './Overlays'
-import { pretendFront, startWatching } from './eyes'
+import { pretendFront, pretendIdle, startWatching } from './eyes'
 import { Bar, Next, Rail, Terms } from './Side'
 import { app, begin, get, look, newTerminal, run, set, subscribe, toBackground, toDesk, use } from './store'
 import { startViews, syncViews, views } from './views'
@@ -64,5 +64,5 @@ void begin().then(({ test }) => {
     }
   })
   // For the app's own tests, which read terminals and state directly.
-  if (test) Object.assign(window, { lf: { get, set, views, pretendFront, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
+  if (test) Object.assign(window, { lf: { get, set, views, pretendFront, pretendIdle, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
 })

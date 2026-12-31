@@ -67,7 +67,8 @@ export class HostClient {
             ready = true
             c.beats = m.beats === true
             clearTimeout(timer)
-            for (const t of m.terms) c.terms.set(t.id, t)
+            // A host from an older version leaves out what it does not know.
+            for (const t of m.terms) c.terms.set(t.id, { ...t, last: t.last ?? null, agent: t.agent ?? null, rang: t.rang ?? null, resume: t.resume ?? null })
             resolve(c)
             continue
           }

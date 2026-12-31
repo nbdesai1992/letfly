@@ -214,7 +214,8 @@ export function toggleTrace(id: string): void {
 }
 
 export function markUnread(id: string): void {
-  set({ held: id })
+  // Only matters while you are on it.
+  if (D.current(state.desk) === id) set({ held: id })
   app.mark(id, 'unread')
 }
 
@@ -411,7 +412,8 @@ function hear(e: AppEvent): void {
   } else if (e.t === 'again') {
     const terms = { ...state.terms }
     for (const t of e.terms) terms[t.id] = { ...t, since: Date.now(), ...(terms[t.id]?.task ? { task: terms[t.id]!.task } : {}) }
-    set({ terms })
+    // One that was given up on a moment ago takes a place again.
+    set({ terms, desk: D.reconcile(state.desk, Object.keys(terms)) })
     if (e.restarted) say(`${e.terms.length === 1 ? 'A terminal' : `${e.terms.length} terminals`} stopped unexpectedly. The folder and text are back, in a new shell.`)
   } else if (e.t === 'files') void load(e.dir).then(rewatch)
   else if (e.t === 'full') set({ full: e.on })

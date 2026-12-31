@@ -13,6 +13,8 @@ export interface Look {
   full: boolean
 }
 
+/** With nobody touching the Mac for this many seconds, nobody is reading. */
+export const AWAY = 60
 export const AT_END = 1500
 export const FULL_SCREEN = 3000
 

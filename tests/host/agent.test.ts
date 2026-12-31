@@ -38,6 +38,7 @@ describe('a session', () => {
     const id = await rig.open({ cwd: rig.home, claude: 'Clean up' })
     await rig.state(id, 'work')
     rig.tell(id, { do: 'event', name: 'PermissionRequest', ...bash })
+    await sleep(700)
     expect((await rig.state(id, 'ask')).why).toBe('Wants to run a command')
     rig.type(id, '1')
     await rig.state(id, 'work')
@@ -70,6 +71,9 @@ describe('a session', () => {
     await rig.state(id, 'work')
     rig.tell(id, { do: 'exec', py: 'os.kill(os.getpid(), 9)' })
     await until('a plain shell', () => rig.info(id).agent === null, 6000)
+    // It was cut off, which is worth a look.
+    expect(rig.info(id).rang).not.toBeNull()
+    expect(rig.news).toEqual([`${id} back`])
   })
 })
 
@@ -84,10 +88,17 @@ describe('after the Mac restarts', () => {
     const again = await rig.open({ cwd: saved.cwd, resume: saved.agent })
     await sleep(400)
     expect(rig.info(again)).toMatchObject({ running: null, agent: null, resume: saved.agent })
+    // Half a command is waiting at the prompt.
+    rig.type(again, 'touch gotcha ')
+    await sleep(200)
     rig.hosts.of(again)!.send({ t: 'resume', id: again })
     expect((await rig.state(again, 'ready')).session).toBe(session)
     expect(rig.info(again).resume).toBeNull()
-  })
+    expect(existsSync(join(rig.home, 'gotcha'))).toBe(false)
+    // Still worth going back to after another restart, though nothing was asked this time.
+    const file = join(rig.dir, 'screens', `${again}.json`)
+    await until('it to be saved', () => existsSync(file) && readFileSync(file, 'utf8').includes(session), 20_000)
+  }, 60_000)
   it('never types something that is not a session', async () => {
     const id = await rig.open({ cwd: rig.home, resume: { session: 'x; touch gotcha', title: null } })
     rig.hosts.of(id)!.send({ t: 'resume', id })

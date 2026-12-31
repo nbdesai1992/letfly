@@ -1,6 +1,6 @@
 import { current } from '../core/desk'
 import { markOf } from '../core/turns'
-import { Eyes, type Look } from '../core/unread'
+import { AWAY, Eyes, type Look } from '../core/unread'
 import { app, get, set, subscribe } from './store'
 import { views } from './views'
 
@@ -11,6 +11,9 @@ let reading: string | null = null
 /** Tests run in a window that is never in front. */
 let front: (() => boolean) | null = null
 export const pretendFront = (is: boolean): void => void (front = () => is)
+let idle = (): Promise<number> => app.idle()
+export const pretendIdle = (seconds: number): void => void (idle = () => Promise.resolve(seconds))
+let asking = false
 
 /** The terminal picked, when its own text is what is showing. */
 function picked(): string | null {
@@ -46,7 +49,13 @@ function check(): void {
   if (!id || !l) return
   const t = get().terms[id]!
   if (markOf(t) !== 'back' || get().held === id) return eyes.reset()
-  if (eyes.look(l, performance.now())) app.mark(id, 'seen')
+  if (!eyes.look(l, performance.now()) || asking) return
+  // On screen, in front, at the end. But is anyone there?
+  asking = true
+  void idle().then((s) => {
+    asking = false
+    if (s < AWAY && picked() === id && get().held !== id) app.mark(id, 'seen')
+  })
 }
 
 /** A key pressed in a full-screen program is proof enough. */

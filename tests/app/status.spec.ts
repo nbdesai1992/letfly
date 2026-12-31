@@ -89,7 +89,12 @@ test('visible in a corner of the desk is not read, and scrolled up is not read',
   await page(app, a).locator('.ph b').click()
   await app.page.waitForTimeout(2000)
   await app.is(a, 'back')
+  // At the end, but nobody has touched the Mac for a while.
+  await app.page.evaluate(() => (window as any).lf.pretendIdle(300))
   await app.page.evaluate((i) => (window as any).lf.views.get(i).term.scrollToBottom(), a)
+  await app.page.waitForTimeout(2000)
+  await app.is(a, 'back')
+  await app.page.evaluate(() => (window as any).lf.pretendIdle(0))
   await app.is(a, 'read')
   expect(b).toBeTruthy()
 })
