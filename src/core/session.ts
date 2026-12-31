@@ -122,10 +122,14 @@ function group(acts: Act[], short: (p: string) => string): Step[] {
   return out
 }
 
-/** The first line with words in it, without Markdown marks. */
+const MARK = /^\s*(#+|[-*>]|\d+[.)])\s+/
+/** The first thing it says, without Markdown marks. A sentence can run over several lines. A heading or a list item is one. */
 export function firstLine(text: string, max = 140): string {
-  for (const l of text.split('\n')) {
-    const t = l.replace(/^\s*(#+|[-*>]|\d+[.)])\s+/, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]+/g, '').trim()
+  const lines = text.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    let l = lines[i]!
+    if (!MARK.test(l) && l.trim()) while (l.length < max && lines[i + 1]?.trim() && !MARK.test(lines[i + 1]!) && !/^\s*(```|\|)/.test(lines[i + 1]!)) l += ` ${lines[++i]!.trim()}`
+    const t = l.replace(MARK, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]+/g, '').trim()
     if (/[\p{L}\p{N}]/u.test(t)) return cut(t, max)
   }
   return ''
@@ -299,10 +303,12 @@ export class SessionReader {
     const words = closing ?? last.closing
     const todo = [...this.tasks.values()].filter((t) => t.open && t.text).map((t) => t.text)
     const facts = factsOf(last.acts)
-    if (st === 'work') return { done: facts.length ? facts : this.requests.slice(-2, -1).map((r) => r.ask), next: [last.ask, ...todo.slice(0, 1)] }
+    // Nothing of this request is done yet, so the one before it is what was.
+    const soFar = facts.length ? facts : this.requests.slice(-2, -1).map((r) => r.ask)
+    if (st === 'work') return { done: soFar, next: [last.ask, ...todo.slice(0, 1)] }
+    if (st === 'ask') return { done: soFar, next: [why ?? 'Needs your OK'] }
     // Your question was answered. That is what was done, when nothing else was.
     const done = facts.length ? facts : [`Answered: ${last.ask}`]
-    if (st === 'ask') return { done, next: [why ?? 'Needs your OK'] }
     const asks = question(words)
     const next = asks ? [asks, ...todo.slice(0, 1)] : todo.length ? todo.slice(0, 2) : [last.how === 'stopped' ? 'You stopped it. Tell it what to do' : 'You look it over']
     return { done, next }

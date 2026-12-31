@@ -206,7 +206,7 @@ export class View {
     this.line = this.term.registerDecoration({ marker: this.left!, width: this.term.cols, layer: 'top' }) ?? null
     this.line?.onRender((el) => {
       el.className = `xterm-decoration since ${markOf(get().terms[this.id] ?? t!)}`
-      el.textContent = 'New since you looked'
+      el.replaceChildren(Object.assign(document.createElement('span'), { textContent: 'New since you looked' }))
     })
   }
 

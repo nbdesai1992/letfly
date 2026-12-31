@@ -23,6 +23,7 @@
     "test:live": "electron-vite build && LETFLY_LIVE=1 vitest run --project live",
     "test:live-app": "electron-vite build && LETFLY_LIVE=1 playwright test",
     "test:hours": "node tests/long/hours.mjs",
+    "film": "electron-vite build && LETFLY_FILM=1 playwright test && node scripts/film.mjs",
     "types": "tsc -p .",
     "lint": "oxlint --deny-warnings",
     "verify": "node scripts/verify.mjs",

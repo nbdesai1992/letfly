@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test'
 const limits = process.env.LETFLY_LIMITS
 export default defineConfig({
   // Real Claude Code, on the person's own plan. By hand only: npm run test:live-app
-  testDir: limits ? 'tests/limits' : process.env.LETFLY_LIVE ? 'tests/live-app' : 'tests/app',
+  testDir: process.env.LETFLY_FILM ? 'tests/film' : limits ? 'tests/limits' : process.env.LETFLY_LIVE ? 'tests/live-app' : 'tests/app',
   outputDir: limits ? 'test-results/limits' : 'test-results/app',
   globalSetup: './tests/app/setup.ts',
   fullyParallel: true,

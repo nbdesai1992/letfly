@@ -9,6 +9,13 @@ import { App, expect, test } from '../app/kit'
  * own plan, so never part of the normal run. It never grants a permission: the scratch
  * folder is inside one already trusted, and every permission question is answered with Esc.
  */
+/** Return, unless it would say yes to a permission. That is never a test's to give. */
+async function enter(app: App): Promise<void> {
+  const why = await app.page.evaluate(() => { const s = (window as any).lf.get(); const id = s.desk.peek ?? s.desk.focus; const a = s.terms[id]?.agent; return a?.st === 'ask' ? a.why : null })
+  if (why !== null && why !== 'Asked you a question') throw new Error(`Claude is asking for permission here (${why}), so Return was not pressed.`)
+  await app.page.keyboard.press('Enter')
+}
+
 const SCRATCH = process.env.LETFLY_SCRATCH!
 const out = '/tmp/lf-states.txt'
 const row = (id: string) => `.row[data-id="${id}"]`
@@ -36,7 +43,7 @@ const until = async (app: App, id: string, st: string, ms = 90_000) => {
 async function ask(app: App, id: string, text: string): Promise<void> {
   await app.type(id, text)
   await app.page.waitForTimeout(400)
-  await app.page.keyboard.press('Enter')
+  await enter(app)
 }
 const settle = (app: App) => app.page.waitForTimeout(1500)
 
@@ -69,7 +76,7 @@ test('one session through every state', async ({ app }) => {
   const q = await until(app, id, 'ask')
   say('A question', `${q.st}, ${q.why}`)
   await settle(app)
-  await app.page.keyboard.press('Enter')
+  await enter(app)
   await until(app, id, 'work', 20_000)
   say('Its answer', 'work')
   await until(app, id, 'back')

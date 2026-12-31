@@ -10,6 +10,13 @@ import { App, expect, test } from '../app/kit'
  * first in a plain shell and then under one real Claude Code conversation, which has to
  * survive every change. The scratch folder is inside one already trusted.
  */
+/** Return, unless it would say yes to a permission. That is never a test's to give. */
+async function enter(app: App): Promise<void> {
+  const why = await app.page.evaluate(() => { const s = (window as any).lf.get(); const id = s.desk.peek ?? s.desk.focus; const a = s.terms[id]?.agent; return a?.st === 'ask' ? a.why : null })
+  if (why !== null && why !== 'Asked you a question') throw new Error(`Claude is asking for permission here (${why}), so Return was not pressed.`)
+  await app.page.keyboard.press('Enter')
+}
+
 const SCRATCH = process.env.LETFLY_SCRATCH!
 const real = homedir()
 const seen: string[] = []
@@ -86,7 +93,7 @@ test('one Claude conversation through each real environment', async ({ app }) =>
   const ask = async (id: string, text: string) => {
     await app.type(id, text)
     await app.page.waitForTimeout(400)
-    await app.page.keyboard.press('Enter')
+    await enter(app)
     await until(id, ['work'])
     await until(id, ['back', 'read'])
     await app.page.waitForTimeout(500)

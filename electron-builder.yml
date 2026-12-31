@@ -14,6 +14,12 @@ asar: false
 extraResources:
   - from: resources
     to: letfly
+  - from: LICENSE
+    to: licenses/LICENSE
+  - from: THIRD_PARTY_NOTICES
+    to: licenses/THIRD_PARTY_NOTICES
+  - from: node_modules/electron/dist/LICENSES.chromium.html
+    to: licenses/LICENSES.chromium.html
 npmRebuild: false
 mac:
   category: public.app-category.developer-tools

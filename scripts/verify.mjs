@@ -40,6 +40,7 @@ await Promise.all([
   run('Types', bin('tsc'), ['-p', '.'], { read: () => 'no errors' }),
   run('Lint', bin('oxlint'), ['--deny-warnings'], { read: last(/Found .*/) }),
   run('Secrets search', 'node', ['scripts/secrets.mjs'], { read: (o) => o.trim().split('\n')[0] }),
+  run('Notices', 'node', ['scripts/notices.mjs', '--check'], { read: (o) => o.trim() }),
   run('Unit tests', bin('vitest'), ['run', '--project', 'unit', '--coverage'], { read: (o) => `${count(o)}, ${o.match(/All files\s*\|[^|]*\|[^|]*\|[^|]*\|\s*([\d.]+)/)?.[1]}% of src/core covered` }),
   run('Build', bin('electron-vite'), ['build'])
 ])
@@ -50,7 +51,8 @@ if (await run('Package', bin('electron-builder'), ['--mac', 'dir', '--arm64', '-
     run('App tests, on the packaged app', bin('playwright'), ['test'], { env: { LETFLY_APP: app }, read: count })
   ])
   rmSync(join(root, 'test-results/numbers'), { recursive: true, force: true })
-  await run('Limits, on the packaged app', bin('playwright'), ['test'], { env: { LETFLY_APP: app, LETFLY_LIMITS: '1' }, read: count })
+  // Shared machines, such as the ones GitHub lends, are too uneven to time anything on.
+  if (!process.argv.includes('--no-limits')) await run('Limits, on the packaged app', bin('playwright'), ['test'], { env: { LETFLY_APP: app, LETFLY_LIMITS: '1' }, read: count })
 }
 await run('Personal files unchanged', 'node', ['scripts/untouched.mjs', 'check'], { read: (o) => o.trim() })
 

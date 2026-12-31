@@ -127,6 +127,10 @@ describe('small readings', () => {
   it('of a first line', () => {
     expect(firstLine('---\n\n1. See [the page](http://x) for `to_minutes`')).toBe('See the page for to_minutes')
     expect(firstLine('***')).toBe('')
+    expect(firstLine('Small teams were charged\nless than nothing.\n\nMore.')).toBe('Small teams were charged less than nothing.')
+    expect(firstLine('# Done\nAll of it')).toBe('Done')
+    expect(firstLine('- one\n- two')).toBe('one')
+    expect(firstLine('Look:\n```\nx\n```')).toBe('Look:')
   })
 })
 
@@ -156,6 +160,8 @@ describe('a note without AI', () => {
   it('puts first what it needs from you', () => {
     expect(read(work).note('ask', 'Wants to run a command').next).toEqual(['Wants to run a command'])
     expect(read(work).note('ask', null).next).toEqual(['Needs your OK'])
+    // It has not answered anything yet.
+    expect(read([user('Tuesday or Friday?', 0)]).note('ask', 'Asked you a question').done).toEqual([])
     expect(read(work).note('back', null, 'Done.\n\nShould I also fix the docs?').next).toEqual(['Should I also fix the docs?'])
     expect(read([...work, ...uses('TodoWrite', { todos: [{ content: 'Ship it', status: 'pending' }] }, 5)]).note('back', null).next).toEqual(['Ship it'])
     expect(read([user('x', 0), user('[Request interrupted by user]', 1, { origin: undefined })]).note('read', null).next).toEqual(['You stopped it. Tell it what to do'])
