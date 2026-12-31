@@ -428,3 +428,20 @@ describe('several sessions in one terminal', () => {
     expect(s.tick(7000, true)).toBe('back')
   })
 })
+
+describe('what goes along when it is started again', () => {
+  it('knows its folder, and everything it left running, servers included', () => {
+    const t = new Tracker()
+    t.event({ hook_event_name: 'SessionStart', session_id: 's', cwd: '/w/proj' }, 0)
+    expect(t.agent).toMatchObject({ cwd: '/w/proj', behind: 0 })
+    t.event({ hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: 'go' }, 1000)
+    t.event({ hook_event_name: 'Stop', session_id: 's', background_tasks: [{ type: 'shell', command: 'npm run dev' }] }, 2000)
+    // Finished, as far as you are concerned. But closing it stops the server.
+    expect(t.agent).toMatchObject({ st: 'back', left: 0, behind: 1 })
+    t.event({ hook_event_name: 'Stop', session_id: 's', background_tasks: [{ type: 'shell', command: 'npm test' }] }, 3000)
+    t.tick(3000 + 11 * 60_000, false)
+    expect(t.agent).toMatchObject({ st: 'back', behind: 1 })
+    t.event({ hook_event_name: 'Stop', session_id: 's', background_tasks: [] }, 4000)
+    expect(t.agent!.behind).toBe(0)
+  })
+})

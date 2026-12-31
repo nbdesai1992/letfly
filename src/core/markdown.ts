@@ -120,9 +120,11 @@ function readList(lines: string[], at: number, depth: number): [Block, number] {
       const l = lines[i]!
       if (!l.trim()) {
         // A gap belongs to the item only if what follows is still inside it.
-        const next = lines.slice(i + 1).find((x) => x.trim())
-        if (!next || !new RegExp(`^ {${Math.min(indent, 2)}}`).test(next)) break
-        inner.push('')
+        let n = i + 1
+        while (n < lines.length && !lines[n]!.trim()) n++
+        if (n === lines.length || lines[n]!.search(/[^ ]/) < Math.min(indent, 2)) break
+        for (; i < n; i++) inner.push('')
+        i--
       } else if (/^\s/.test(l) && l.search(/\S/) >= Math.min(indent, 2)) inner.push(l.slice(Math.min(indent, l.search(/\S/))))
       else if (ITEM.test(l) || RULE.test(l) || HEAD.test(l) || FENCE.test(l)) break
       else inner.push(l)

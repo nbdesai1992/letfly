@@ -1,12 +1,16 @@
-import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { constants, existsSync } from 'node:fs'
+import { access, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { isInside, LOGIN, offers, usual, type Env, type Found } from '../core/envs'
-import { agreement, FILE, okSettingsFile, readWorkspace, writeWorkspace, type Start, type Workspace } from '../core/workspace'
+import { choose, LOGIN, offers, type Agreed, type Env, type Found } from '../core/envs'
+import { FILE, okSettingsFile, readWorkspace, writeWorkspace, type Start, type Workspace } from '../core/workspace'
 import { envValues } from '../core/files'
-import type { Agreed } from '../core/state'
 
-const text = (p: string): Promise<string | null> => readFile(p, 'utf8').catch(() => null)
+/** Small ordinary files only. A pipe or a device in someone's folder would be waited on for ever. */
+const text = async (p: string): Promise<string | null> => {
+  const s = await stat(p).catch(() => null)
+  return s?.isFile() && s.size < 1024 * 1024 ? readFile(p, 'utf8').catch(() => null) : null
+}
 const dirs = (p: string): Promise<string[]> => readdir(p, { withFileTypes: true }).then((all) => all.filter((e) => e.isDirectory() || e.isSymbolicLink()).map((e) => e.name), () => [])
 
 /** Look at a folder, and at what is installed on this Mac. Nothing found here is run. */
@@ -46,8 +50,9 @@ export interface FolderInfo {
   /** Settings files in the folder, by name. */
   files: string[]
   workspace: Workspace
-  /** Something in its settings waits for a yes. */
+  /** Something in its settings waits for a yes, and whether you have already said not now to exactly this. */
   asks: boolean
+  declined: boolean
   /** Commands worth offering in the folder's settings. */
   ideas: Start[]
 }
@@ -55,22 +60,18 @@ export interface FolderInfo {
 export async function info(folder: string, home: string, agreed: Agreed | undefined): Promise<FolderInfo> {
   const [found, raw, names, pkg] = await Promise.all([look(folder, home), text(join(folder, FILE)), readdir(folder).catch(() => [] as string[]), text(join(folder, 'package.json'))])
   const workspace = readWorkspace(raw ?? '')
-  const all = offers(found)
-  const named = all.find((e) => e.label === workspace.environment)
-  // Naming programs from inside the folder is as good as a command. It needs the same yes.
-  const asks = (workspace.start.length > 0 || (!!named && isInside(named) && agreed?.env !== named.id) || !!workspace.settingsFile) && agreed?.start !== agreement(workspace)
+  const { usual, asks, declined } = choose(found, workspace, agreed)
   let scripts: Record<string, unknown> = {}
   try {
     scripts = (JSON.parse(pkg ?? '{}') as { scripts?: Record<string, unknown> }).scripts ?? {}
   } catch {}
   const dev = ['dev', 'start'].find((s) => typeof scripts[s] === 'string')
-  const usualOne = usual(found, agreed?.env ?? (named && !asks ? named.id : null))
   return {
     path: folder,
-    envs: all.map(({ id, label }) => ({ id, label })),
-    usual: { id: usualOne.id, label: usualOne.label },
+    envs: offers(found).map(({ id, label }) => ({ id, label })),
+    usual: { id: usual.id, label: usual.label },
     files: names.filter(okSettingsFile).sort(),
-    workspace, asks,
+    workspace, asks, declined,
     ideas: [{ name: 'Claude Code', run: 'claude' }, ...(dev ? [{ name: 'Dev server', run: `npm run ${dev}` }] : [])]
   }
 }
@@ -82,31 +83,32 @@ export async function envFor(folder: string, home: string, id: string): Promise<
 
 /** A settings file's values, on their way to one new shell and nowhere else. */
 export async function varsFrom(folder: string, name: string): Promise<Record<string, string>> {
-  if (!okSettingsFile(name)) return {}
-  const path = join(folder, name)
-  const s = await stat(path).catch(() => null)
-  return s?.isFile() && s.size < 1024 * 1024 ? envValues((await text(path)) ?? '') : {}
+  return okSettingsFile(name) ? envValues((await text(join(folder, name))) ?? '') : {}
 }
 
 export async function saveWorkspace(folder: string, w: Workspace): Promise<void> {
   const path = join(folder, FILE)
+  // A link here would lead this somewhere else, such as over one of your own files.
+  for (const p of [dirname(path), path]) if ((await lstat(p).catch(() => null))?.isSymbolicLink()) throw new Error(`${FILE} leads somewhere else in this folder, so it was left alone.`)
   await mkdir(dirname(path), { recursive: true })
   await replaceFile(path, writeWorkspace(w))
 }
 
 /**
  * Write to a side file, then rename, so nobody ever reads half a file. A link is
- * followed, and the file keeps its permissions.
+ * followed, and the file keeps its permissions, tags and everything else about it.
  */
-export async function replaceFile(path: string, content: string): Promise<void> {
+export async function replaceFile(path: string, content: string | Uint8Array): Promise<void> {
   const real = await realpath(path).catch(() => path)
-  const mode = (await stat(real).catch(() => null))?.mode
+  const there = await stat(real).catch(() => null)
+  if (there) await access(real, constants.W_OK).catch(() => Promise.reject(new Error('This file is read-only, so it was not changed.')))
   const tmp = join(dirname(real), `.${process.pid}.${Date.now().toString(36)}.letfly.tmp`)
   try {
-    await writeFile(tmp, content, { mode: mode === undefined ? 0o644 : mode & 0o7777, flag: 'wx' })
+    if (there) await new Promise<void>((ok, no) => execFile('/bin/cp', ['-p', real, tmp], (e) => (e ? no(e) : ok())))
+    await writeFile(tmp, content, there ? {} : { mode: 0o644, flag: 'wx' })
     await rename(tmp, real)
   } catch (e) {
-    await import('node:fs/promises').then((f) => f.rm(tmp, { force: true }))
+    await rm(tmp, { force: true })
     throw e
   }
 }

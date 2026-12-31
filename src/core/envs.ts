@@ -1,4 +1,5 @@
 import { baseName } from './tree'
+import { agreement, type Workspace } from './workspace'
 
 /** A set of tools a terminal can use: one Python, one Node, or just what your login gives you. */
 export interface Env {
@@ -9,6 +10,8 @@ export interface Env {
   bin: string | null
   /** Names that tools look for, such as VIRTUAL_ENV. */
   set: Record<string, string>
+  /** The folder it was found from. */
+  at?: string
 }
 
 export const LOGIN: Env = { id: 'login', label: 'Login shell', bin: null, set: {} }
@@ -53,7 +56,9 @@ export function offers(f: Found): Env[] {
   const out: Env[] = []
   for (const v of [...f.venvs].sort((a, b) => Number(baseName(b.path) === '.venv') - Number(baseName(a.path) === '.venv'))) {
     const version = /^version(?:_info)?\s*=\s*(\d+\.\d+)/m.exec(v.cfg)?.[1]
-    out.push({ id: `venv:${baseName(v.path)}`, label: `Python${version ? ` ${version}` : ''} (${baseName(v.path)})`, bin: `${v.path}/bin`, set: { VIRTUAL_ENV: v.path } })
+    // A folder could be named so that its label reads like one of your own.
+    const name = /^conda /i.test(baseName(v.path)) ? `./${baseName(v.path)}` : baseName(v.path)
+    out.push({ id: `venv:${baseName(v.path)}`, label: `Python${version ? ` ${version}` : ''} (${name})`, bin: `${v.path}/bin`, set: { VIRTUAL_ENV: v.path } })
   }
   const nodes = [...f.nodes].sort((a, b) => newer(a.version, b.version))
   const wanted = f.nodeWanted ? matching(f.nodeWanted, nodes.map((n) => n.version)) : null
@@ -80,11 +85,35 @@ function label(version: string, all: { version: string }[]): string {
  */
 export const isInside = (e: Env): boolean => e.id.startsWith('venv:')
 
-/** What a new terminal uses when nobody has chosen: what you picked here before, what the folder asks for from your own Mac, or your login. */
-export function usual(f: Found, picked: string | null = null): Env {
+/** What someone said yes to for a folder. Kept by the app, and never in the folder itself. */
+export interface Agreed {
+  /** The environment picked there, which new terminals use, and its label, which outlives a version. */
+  env?: string
+  label?: string
+  /** What the folder's own settings said when it was picked. If they say something else now, they win. */
+  over?: string
+  /** Exactly which commands may run when it is opened. */
+  start?: string
+  /** Settings that were shown and turned down, so they are not brought up again. */
+  no?: string
+}
+
+/** What a new terminal in a folder uses when nobody says, and whether its settings wait for a yes. */
+export function choose(f: Found, w: Workspace, agreed: Agreed = {}): { usual: Env; asks: boolean; declined: boolean } {
   const all = offers(f)
-  const before = picked && all.find((e) => e.id === picked)
-  if (before) return before
+  const named = all.find((e) => e.label === w.environment)
+  const exactly = agreement(w)
+  // Naming programs from inside the folder is as good as a command. It needs the same yes.
+  const asks = (w.start.length > 0 || !!w.settingsFile || (!!named && isInside(named) && agreed.env !== named.id)) && agreed.start !== exactly
+  const mine = agreed.env !== undefined && (agreed.over ?? w.environment ?? '') === (w.environment ?? '')
+  // The version you picked may have been replaced by the next one, under the same label.
+  const before = mine ? (all.find((e) => e.id === agreed.env) ?? all.find((e) => e.label === agreed.label && !isInside(e))) : undefined
+  return { usual: before ?? (named && !asks ? named : usual(f)), asks, declined: asks && agreed.no === exactly }
+}
+
+/** What the folder asks for from your own Mac, or your login. */
+export function usual(f: Found): Env {
+  const all = offers(f)
   const node = f.nodeWanted && matching(f.nodeWanted, f.nodes.map((n) => n.version))
   const ruby = f.rubyWanted && matching(f.rubyWanted, f.rubies.map((r) => r.version))
   return (node && all.find((e) => e.id === `node:${node}`)) || (ruby && all.find((e) => e.id === `ruby:${ruby}`)) || LOGIN

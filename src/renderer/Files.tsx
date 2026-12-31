@@ -3,7 +3,8 @@ import { envLines, readTable } from '../core/files'
 import { tilde } from '../core/names'
 import { FILE } from '../core/workspace'
 import { baseName, parent } from '../core/tree'
-import { edit, openFile, refresh, save, shut, stopEditing, typed, useDirty, useOpen, type Open } from './opened'
+import { canEdit, edit, openFile, refresh, save, shut, stopEditing, typed, useDirty, useOpen, type Open } from './opened'
+import { Guard } from './Guard'
 import { drawn, Markdown } from './Markdown'
 import { set, use } from './store'
 
@@ -11,15 +12,16 @@ import { set, use } from './store'
 function Code({ path, o }: { path: string; o: Open }) {
   const box = useRef<HTMLDivElement>(null)
   const [ready, setReady] = useState(false)
-  const made = useRef<{ dispose: () => void; show: (path: string, text: string, readOnly: boolean, plain: boolean) => void } | null>(null)
+  const made = useRef<{ dispose: () => void; size: (n: number) => void; show: (path: string, text: string, readOnly: boolean, plain: boolean) => void } | null>(null)
   const size = use((s) => s.settings.fontSize)
-  const text = o.typed ?? o.doc!.text!
+  const text = o.typed ?? o.doc?.text ?? ''
+  const plain = !!o.doc?.big
   useEffect(() => {
     let gone = false
     void import('./monaco').then(({ monaco, languageOf }) => {
       if (gone) return
       const e = monaco.editor.create(box.current!, {
-        model: null, automaticLayout: true, minimap: { enabled: false }, bracketPairColorization: { enabled: false }, fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace', fontSize: size, lineHeight: 1.6, scrollBeyondLastLine: false, renderLineHighlight: 'line',
+        model: null, automaticLayout: true, minimap: { enabled: false }, bracketPairColorization: { enabled: false }, fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace', lineHeight: 1.6, scrollBeyondLastLine: false, renderLineHighlight: 'line',
         padding: { top: 12, bottom: 12 }, wordWrap: 'on', stickyScroll: { enabled: false }, unicodeHighlight: { nonBasicASCII: false }, quickSuggestions: false, suggestOnTriggerCharacters: false, wordBasedSuggestions: 'off', links: false, occurrencesHighlight: 'off'
       })
       let on = ''
@@ -28,12 +30,13 @@ function Code({ path, o }: { path: string; o: Open }) {
         if (!quiet) typed(on, e.getValue())
       })
       made.current = {
-        show: (p, t, readOnly, plain) => {
+        size: (n) => e.updateOptions({ fontSize: n }),
+        show: (p, t, readOnly, simple) => {
           const model = e.getModel()
           if (p !== on) {
             on = p
             quiet = true
-            e.setModel(monaco.editor.createModel(t, plain ? 'plaintext' : languageOf(p)))
+            e.setModel(monaco.editor.createModel(t, simple ? 'plaintext' : languageOf(p)))
             quiet = false
             model?.dispose()
           } else if (model && model.getValue() !== t) {
@@ -64,8 +67,9 @@ function Code({ path, o }: { path: string; o: Open }) {
       made.current?.dispose()
       made.current = null
     }
-  }, [size])
-  useEffect(() => made.current?.show(path, text, !o.editing, o.doc!.big), [ready, path, text, o.editing, o.doc])
+  }, [])
+  useEffect(() => made.current?.size(size), [ready, size])
+  useEffect(() => made.current?.show(path, text, !o.editing, plain), [ready, path, text, o.editing, plain])
   return <div className="codebox" ref={box} data-ready={ready} />
 }
 
@@ -95,8 +99,8 @@ function Table({ text, tabs }: { text: string; tabs: boolean }) {
 /** What is inside the file, drawn the way it is meant to be read. */
 function View({ path, o, show, source }: { path: string; o: Open; show: boolean; source: boolean }) {
   const { doc } = o
-  if (!doc) return <p className="empty">This file is not there any more.</p>
   if (o.editing) return <Code path={path} o={o} />
+  if (!doc) return <p className="empty">This file is not there any more.</p>
   if (doc.kind === 'image' && !source) return <div className="pic"><img src={drawn(path, doc.stamp)} alt={baseName(path)} /></div>
   if (doc.kind === 'pdf') return <iframe className="frame" title={baseName(path)} src={drawn(path, doc.stamp)} />
   if (doc.text === null) return <p className="empty">This is not a text file, so there is nothing to show here.</p>
@@ -133,7 +137,6 @@ export function Files() {
   const doc = o?.doc
   const kind = doc?.kind
   const conf = !!tab?.endsWith(`/${FILE}`)
-  const canEdit = doc?.text != null && !doc.big && !conf
   const both = (kind === 'markdown' || kind === 'html' || kind === 'csv' || (kind === 'image' && doc?.text != null)) && !doc?.big
   return (
     <div className="file" id="file">
@@ -154,20 +157,21 @@ export function Files() {
                 {kind === 'env' && <button className="btn" data-fact="show" onClick={() => setShown(shown === tab ? null : tab)}>{shown === tab ? 'Hide values' : 'Show values'}</button>}
                 {both && <button className="btn" data-fact="source" aria-pressed={source === tab} onClick={() => setSource(source === tab ? null : tab)}>{source === tab ? 'Page' : 'Source'}</button>}
                 {conf && <button className="btn" onClick={() => set({ sheet: { kind: 'folder', path: parent(parent(tab)) } })}>Change settings</button>}
-                {canEdit && <button className="btn" data-fact="edit" onClick={() => edit(tab)}>Edit</button>}
+                {canEdit(doc) && !conf && <button className="btn" data-fact="edit" onClick={() => edit(tab)}>Edit</button>}
               </>
             )}
             <button className="btn" data-fact="beside" aria-pressed={beside} onClick={() => set({ beside: !beside })}>{beside ? 'Full width' : 'Beside terminals'}</button>
           </div>
           {o?.clash && (
             <div className="clash" role="alert">
-              <span>{o.clash.disk === null ? 'This file was deleted while you were typing.' : 'This file changed on disk while you were typing.'}</span>
-              {o.clash.disk !== null && <button className="btn" data-fact="theirs" onClick={() => stopEditing(tab)}>Use what is there now</button>}
-              <button className="btn" data-fact="mine" onClick={() => void save(tab)}>Keep mine and save</button>
+              <span>{o.clash.doc === null ? 'This file was deleted while you were typing.' : 'This file changed on disk while you were typing.'}</span>
+              {o.clash.doc !== null && <button className="btn" data-fact="theirs" onClick={() => stopEditing(tab, true)}>Use what is there now</button>}
+              <button className="btn" data-fact="mine" onClick={() => void save(tab, true)}>Keep mine and save</button>
             </div>
           )}
           {doc?.big && <div className="clash"><span>This file is over 5 MB. {doc.text === null ? '' : 'Its first part is shown, without colors, and it cannot be edited here.'}</span></div>}
-          <div className="view">{o && <View path={tab} o={o} show={shown === tab} source={source === tab} />}</div>
+          {doc?.odd && <div className="clash"><span>This file uses an older encoding. Some letters may look wrong, and it cannot be edited here without changing them.</span></div>}
+          <div className="view"><Guard on={`${tab} ${doc?.stamp} ${source === tab}`} what="This file could not be drawn. Source may still show it.">{o && <View path={tab} o={o} show={shown === tab} source={source === tab} />}</Guard></div>
         </>
       )}
     </div>

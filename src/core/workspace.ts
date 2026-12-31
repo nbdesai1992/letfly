@@ -53,6 +53,19 @@ export const writeWorkspace = (w: Workspace): string => `${JSON.stringify({ envi
  */
 export const agreement = (w: Workspace): string => JSON.stringify([w.environment, w.settingsFile, ...w.start.map((s) => s.run)])
 
-/** Control characters could make a command look like another one on screen. */
-// oxlint-disable-next-line no-control-regex
-export const plainlyShown = (run: string): string => run.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+/** Anything that shows nothing, or turns text around, could make a command look like another one. It is spelled out. */
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Variation_Selector}\u115f\u1160\u2800\u3164\uffa0]|\u034f|\u17b4|\u17b5|(?! )\p{Zs}/gu
+export const plainlyShown = (run: string): string => run.replace(UNSEEN, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`)
+
+/**
+ * Names that decide which programs run, or what they load, or where they talk to. A settings
+ * file is read by a yes to its name, and what is in it can change later, so it never sets these.
+ */
+const STEERS =
+  /^(LETFLY|ELECTRON|DYLD|LD|BASH_FUNC|XDG|GIT|SSH|NPM_CONFIG|BUNDLE|CLAUDE|ZSH|FISH|PYENV|RBENV|NVM|CONDA|COREPACK|YARN|MAVEN|GRADLE)_|_PROXY$|^(PATH|HOME|SHELL|USER|LOGNAME|TERM|TERMINFO|TERMINFO_DIRS|TERMCAP|TMPDIR|IFS|ENV|BASH_ENV|BASHOPTS|SHELLOPTS|PROMPT_COMMAND|PROMPT|RPROMPT|PS[0-4]|ZDOTDIR|FPATH|CDPATH|MANPATH|MODULE_PATH|HISTFILE|INPUTRC|NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|PYTHON(PATH|HOME|STARTUP|INSPECT|USERBASE|EXECUTABLE|BREAKPOINT|WARNINGS)|PERL5(LIB|OPT|DB)|RUBY(LIB|OPT)|GEM_(HOME|PATH)|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_HOME|EDITOR|VISUAL|PAGER|MANPAGER|BROWSER|LESS(OPEN|CLOSE)?|SSL_CERT_(FILE|DIR)|CURL_CA_BUNDLE|CURL_HOME|REQUESTS_CA_BUNDLE|ANTHROPIC_(BASE_URL|AUTH_TOKEN|CUSTOM_HEADERS)|VIRTUAL_ENV)$/i
+
+/** The values a new shell may get from a settings file, and the names that were left out. */
+export function safeVars(vars: Record<string, string>): { vars: Record<string, string>; left: string[] } {
+  const all = Object.entries(vars).filter(([k, v]) => /^[A-Za-z_]\w*$/.test(k) && typeof v === 'string' && !v.includes('\0'))
+  return { vars: Object.fromEntries(all.filter(([k]) => !STEERS.test(k))), left: all.map(([k]) => k).filter((k) => STEERS.test(k)) }
+}

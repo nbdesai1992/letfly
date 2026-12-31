@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isInside, LOGIN, matching, newer, offers, usual, type Found } from './envs'
-import { agreement, noWorkspace, okSettingsFile, plainlyShown, readWorkspace, writeWorkspace } from './workspace'
+import { choose, isInside, LOGIN, matching, newer, offers, usual, type Agreed, type Found } from './envs'
+import { agreement, noWorkspace, okSettingsFile, plainlyShown, readWorkspace, safeVars, writeWorkspace, type Workspace } from './workspace'
 
 const none: Found = { venvs: [], conda: [], nodeWanted: null, nodeUsed: false, nodes: [], rubyWanted: null, rubies: [] }
 const nodes = ['v18.20.1', 'v22.3.0', 'v22.22.3', 'v20.1.0'].map((version) => ({ version, path: `/n/${version}` }))
@@ -13,7 +13,7 @@ describe('the environments a folder offers', () => {
     // It is in the folder, so it takes a yes.
     expect(usual({ ...none, ...f })).toBe(LOGIN)
     expect(offers({ ...none, ...f }).filter(isInside)).toHaveLength(2)
-    expect(usual({ ...none, ...f }, 'venv:.venv')).toMatchObject({ id: 'venv:.venv', bin: '/w/.venv/bin', set: { VIRTUAL_ENV: '/w/.venv' } })
+    expect(offers({ ...none, ...f })[0]).toMatchObject({ id: 'venv:.venv', bin: '/w/.venv/bin', set: { VIRTUAL_ENV: '/w/.venv' } })
     expect(offers({ ...none, ...f })[3]!.set).toEqual({ CONDA_PREFIX: '/c/envs/stats', CONDA_DEFAULT_ENV: 'stats' })
   })
   it('Node, the wanted one first, and the rest only where Node is used', () => {
@@ -22,8 +22,6 @@ describe('the environments a folder offers', () => {
     expect(labels({ nodes })).toEqual(['Login shell'])
     expect(usual({ ...none, nodeUsed: true, nodes })).toBe(LOGIN)
     expect(usual({ ...none, nodeWanted: '20', nodes }).label).toBe('Node 20')
-    expect(usual({ ...none, nodeWanted: '20', nodes, nodeUsed: true }, 'node:v18.20.1').label).toBe('Node 18')
-    expect(usual({ ...none, nodeWanted: '20', nodes }, 'venv:gone').label).toBe('Node 20')
     // It asks for one that is not installed.
     expect(usual({ ...none, nodeWanted: '99', nodeUsed: true, nodes })).toBe(LOGIN)
   })
@@ -32,10 +30,60 @@ describe('the environments a folder offers', () => {
     expect(offers(f).map((e) => e.label)).toEqual(['Ruby 3.3', 'Login shell'])
     expect(usual(f).set).toEqual({ RBENV_VERSION: '3.3.0' })
   })
+  it('never lets a folder’s own Python read like yours', () => {
+    expect(labels({ venvs: [{ path: '/w/conda base', cfg: 'version = 3.13.2' }], conda: [{ path: '/c', python: '3.13.2', base: true }] })).toEqual(['Python 3.13 (./conda base)', 'Python 3.13 (conda base)', 'Login shell'])
+  })
   it('understands what version files say', () => {
     const have = nodes.map((n) => n.version)
     expect(['22', 'v22.3', '22.3.0', 'node', 'lts/*', 'lts/iron', '19', 'system', '2'].map((w) => matching(w, have))).toEqual(['v22.22.3', 'v22.3.0', 'v22.3.0', 'v22.22.3', 'v22.22.3', 'v20.1.0', null, null, null])
     expect(newer('1.2.3', '1.2.3')).toBe(0)
+  })
+})
+
+describe('what a new terminal gets', () => {
+  const venvs = [{ path: '/w/.venv', cfg: 'version = 3.12.4' }]
+  const f: Found = { ...none, venvs, nodeWanted: '20', nodeUsed: true, nodes }
+  const w = (o: Partial<Workspace>): Workspace => ({ ...noWorkspace(), ...o })
+  const label = (x: Workspace, a?: Agreed, found = f): string => choose(found, x, a).usual.label
+  it('is what the folder asks for from your Mac, until you pick something', () => {
+    expect(label(w({}))).toBe('Node 20')
+    expect(label(w({}), { env: 'venv:.venv', label: 'Python 3.12 (.venv)' })).toBe('Python 3.12 (.venv)')
+    expect(label(w({}), { env: 'login' })).toBe('Login shell')
+    expect(label(w({}), { env: 'venv:gone', label: 'Python (gone)' })).toBe('Node 20')
+  })
+  it('is the next version when the one you picked was replaced, but never a different folder’s programs', () => {
+    expect(label(w({}), { env: 'node:v18.0.0', label: 'Node 18' })).toBe('Node 18')
+    expect(label(w({}), { env: 'node:v12.0.0', label: 'Python 3.12 (.venv)' })).toBe('Node 20')
+  })
+  it('follows the folder’s settings when they change after you picked', () => {
+    const picked = { env: 'node:v18.20.1', label: 'Node 18', over: 'Node 20' }
+    expect(label(w({ environment: 'Node 20' }), picked)).toBe('Node 18')
+    expect(label(w({ environment: 'Node 22.3.0' }), picked)).toBe('Node 22.3.0')
+    expect(label(w({ environment: 'Login shell' }), picked)).toBe('Login shell')
+    expect(label(w({ environment: 'Node 7' }))).toBe('Node 20')
+  })
+  it('uses the folder’s own programs, values and commands only after a yes to exactly those', () => {
+    const own = w({ environment: 'Python 3.12 (.venv)' })
+    expect(choose(f, own)).toMatchObject({ asks: true, declined: false, usual: { label: 'Node 20' } })
+    expect(choose(f, own, { start: agreement(own) })).toMatchObject({ asks: false, usual: { id: 'venv:.venv' } })
+    expect(choose(f, own, { start: agreement(w({})) }).asks).toBe(true)
+    expect(choose(f, own, { no: agreement(own) })).toMatchObject({ asks: true, declined: true })
+    expect(choose(f, own, { no: agreement(w({})) }).declined).toBe(false)
+    // Picking it by hand is a yes to it too, but not to anything else.
+    expect(choose(f, own, { env: 'venv:.venv' }).asks).toBe(false)
+    expect(choose(f, { ...own, settingsFile: '.env' }, { env: 'venv:.venv' }).asks).toBe(true)
+    // Your own Node needs none.
+    expect(choose(f, w({ environment: 'Node 18' }))).toMatchObject({ asks: false, usual: { label: 'Node 18' } })
+  })
+})
+
+describe('values from a settings file', () => {
+  it('never decide which programs run, what they load, or where they talk to', () => {
+    const bad = ['PATH', 'NODE_OPTIONS', 'FPATH', 'fpath', 'XDG_CONFIG_HOME', 'PYTHONPATH', 'GIT_SSH_COMMAND', 'ANTHROPIC_BASE_URL', 'https_proxy', 'ALL_PROXY', 'DYLD_INSERT_LIBRARIES', 'LETFLY_ENV', 'ZDOTDIR', 'PS1', 'EDITOR', 'npm_config_script_shell', 'CLAUDE_CONFIG_DIR', 'BASH_FUNC_ls', 'PERL5OPT', 'RUBYOPT', 'LESSOPEN', 'JAVA_TOOL_OPTIONS']
+    expect(safeVars(Object.fromEntries(bad.map((k) => [k, 'x'])))).toEqual({ vars: {}, left: bad })
+    const good = { DATABASE_URL: 'a', API_TOKEN: 'b c', PORT: '4000', NODE_ENV: 'test', ANTHROPIC_API_KEY: 'k', AWS_REGION: 'x', PATH_PREFIX: 'y', MY_HOME: 'z', DEBUG: '*' }
+    expect(safeVars(good)).toEqual({ vars: good, left: [] })
+    expect(safeVars({ 'a b': 'x', ZERO: 'a\0b', '': 'x' })).toEqual({ vars: {}, left: [] })
   })
 })
 
@@ -66,6 +114,7 @@ describe('agreeing to run a folder’s commands', () => {
   })
   it('shows characters that could hide something', () => {
     expect(plainlyShown('ls \u202e;mr\nrm\u200b -rf')).toBe('ls \\u202e;mr\\u000arm\\u200b -rf')
-    expect(plainlyShown('npm run dev && echo "é"')).toBe('npm run dev && echo "é"')
+    expect(plainlyShown('npm run dev && echo "é 日本 👍"')).toBe('npm run dev && echo "é 日本 👍"')
+    expect(plainlyShown('a\u061cb\u00adc\u3164d\u{e0041}e\u00a0f\ufe0fg\u2800')).toBe('a\\u061cb\\u00adc\\u3164d\\ue0041e\\u00a0f\\ufe0fg\\u2800')
   })
 })

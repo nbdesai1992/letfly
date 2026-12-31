@@ -1,5 +1,5 @@
 import * as D from '../core/desk'
-import { get, look, set, showsTerms, swapIn, toBackground, toDesk, type Drag } from './store'
+import { app, get, look, set, showsTerms, swapIn, toBackground, toDesk, type Drag } from './store'
 
 /** Picking up a terminal and putting it down, and pulling the dividers. */
 let held: { id: string; x: number; y: number; row: boolean } | null = null
@@ -42,7 +42,11 @@ function finish(drag: Drag): void {
     toBackground(id, at)
   } else if (to.kind === 'first') toDesk(id)
   else if (to.edge === 'c' && !D.onDesk(s.desk, id)) swapIn(id, to.target)
-  else set({ desk: D.drop(s.desk, id, to.target, to.edge) })
+  else {
+    const was = D.onDesk(s.desk, id)
+    set({ desk: D.drop(s.desk, id, to.target, to.edge) })
+    if (!was && D.onDesk(get().desk, id)) app.moved(id, 'put_on_desk')
+  }
 }
 
 export function startDragging(): void {

@@ -3,8 +3,8 @@
  * terminals. Never what was typed, what came back, or the name of a file.
  */
 export type Happening = 'started' | 'asked' | 'answered' | 'finished' | 'read' | 'needs_you' | 'done' | 'closed' | 'sent_to_background' | 'put_on_desk'
-/** The Mac slept or was locked, so nobody could have been keeping anyone waiting. */
-export type Away = 'away' | 'here'
+/** Locked and unlocked, then asleep and awake. Off, and ended without a word, count as asleep. Agents work on behind a lock screen, and nothing works while the Mac sleeps. */
+export type Away = 'away' | 'here' | 'asleep' | 'awake'
 
 export interface Entry {
   at: number
@@ -44,7 +44,7 @@ export const nextDate = (date: string, by: number): string => {
   return dateOf(new Date(y, m - 1, d + by, 12).getTime())
 }
 
-const EVENTS: readonly string[] = ['started', 'asked', 'answered', 'finished', 'read', 'needs_you', 'done', 'closed', 'sent_to_background', 'put_on_desk', 'away', 'here'] satisfies (Happening | Away)[]
+const EVENTS: readonly string[] = ['started', 'asked', 'answered', 'finished', 'read', 'needs_you', 'done', 'closed', 'sent_to_background', 'put_on_desk', 'away', 'here', 'asleep', 'awake'] satisfies (Happening | Away)[]
 
 /** Lines that make no sense are left out. Several hosts can write at once, so the order is by time. */
 export function readEntries(text: string): Entry[] {
@@ -73,7 +73,7 @@ export interface Segment {
   kind: Bar
   from: number
   to: number
-  /** Milliseconds of it when the Mac was awake and unlocked. */
+  /** Milliseconds that count: with the Mac awake, and for anything but work, also unlocked. */
   awake: number
   /** The part worth drawing: without sleep at either end, and without the hours after something was read. */
   drawn: [number, number]
@@ -93,11 +93,12 @@ export interface Day {
   folders: { folder: string; rows: DayRow[]; most: number }[]
   /** Finished work waiting to be read, only while you could have read it. */
   waited: number
+  /** Work, only while the Mac was awake to do it. */
   worked: number
   terminals: number
 }
 
-const BECOMES: Partial<Record<Entry['event'], Bar | null>> = { asked: 'work', answered: 'work', finished: 'back', read: 'read', needs_you: 'ask', done: null, closed: null }
+const BECOMES: Partial<Record<Entry['event'], Bar | null>> = { started: null, asked: 'work', answered: 'work', finished: 'back', read: 'read', needs_you: 'ask', done: null, closed: null }
 
 /**
  * One day from its entries, and from earlier ones for whatever was still going on at
@@ -107,8 +108,8 @@ export function readDay(date: string, entries: Entry[], now: number): Day {
   const { from, to } = bounds(date)
   const end = Math.min(to, Math.max(from, now))
   const rows = new Map<string, DayRow & { open: { kind: Bar; from: number } | null }>()
-  const gaps: { from: number; to: number }[] = []
-  let left: number | null = null
+  const asleep = new Gaps('asleep', 'awake')
+  const locked = new Gaps('away', 'here')
 
   const row = (e: Entry): (DayRow & { open: { kind: Bar; from: number } | null }) => {
     let r = rows.get(e.terminal!)
@@ -124,11 +125,8 @@ export function readDay(date: string, entries: Entry[], now: number): Day {
 
   for (const e of entries) {
     if (e.at >= end) break
-    if (e.event === 'away') left ??= e.at
-    else if (e.event === 'here') {
-      if (left !== null) gaps.push({ from: left, to: e.at })
-      left = null
-    } else if (e.terminal) {
+    if (asleep.hear(e) || locked.hear(e)) continue
+    if (e.terminal) {
       const r = row(e)
       if (e.folder) r.folder = e.folder
       if (e.from) r.startedFrom = e.from
@@ -140,12 +138,13 @@ export function readDay(date: string, entries: Entry[], now: number): Day {
       if (kind) r.open = { kind, from: e.at }
     }
   }
-  if (left !== null) gaps.push({ from: left, to: end })
+  const off = asleep.until(end)
+  const gone = union([...off, ...locked.until(end)])
   for (const r of rows.values()) {
     close(r, end)
     for (const s of r.segments) {
+      const gaps = s.kind === 'work' ? off : gone
       s.awake = s.to - s.from - gaps.reduce((n, g) => n + Math.max(0, Math.min(g.to, s.to) - Math.max(g.from, s.from)), 0)
-      if (s.kind === 'work') continue
       const first = gaps.find((g) => g.from <= s.from && g.to > s.from)?.to ?? s.from
       const last = gaps.find((g) => g.from < s.to && g.to >= s.to)?.from ?? s.to
       // Something read and then left alone stretches the page to midnight, or from it, and says nothing.
@@ -160,7 +159,42 @@ export function readDay(date: string, entries: Entry[], now: number): Day {
     return { folder, rows: own.map(({ open: _open, ...r }) => r), most: together(own.flatMap((r) => r.segments.filter((s) => s.kind === 'work'))) }
   })
   const total = (kind: Bar, how: (s: Segment) => number): number => shown.reduce((n, r) => n + r.segments.filter((s) => s.kind === kind).reduce((m, s) => m + how(s), 0), 0)
-  return { date, from, to: end, folders, waited: total('back', (s) => s.awake), worked: total('work', (s) => s.to - s.from), terminals: shown.length }
+  return { date, from, to: end, folders, waited: total('back', (s) => s.awake), worked: total('work', (s) => s.awake), terminals: shown.length }
+}
+
+interface Gap {
+  from: number
+  to: number
+}
+/** Stretches between two kinds of line. Several hosts can each write them, so a second start changes nothing. */
+class Gaps {
+  private all: Gap[] = []
+  private open: number | null = null
+  constructor(
+    private starts: Entry['event'],
+    private ends: Entry['event']
+  ) {}
+  hear(e: Entry): boolean {
+    if (e.event === this.starts) this.open ??= e.at
+    else if (e.event === this.ends) {
+      if (this.open !== null) this.all.push({ from: this.open, to: e.at })
+      this.open = null
+    } else return false
+    return true
+  }
+  until(end: number): Gap[] {
+    return union(this.open === null ? this.all : [...this.all, { from: this.open, to: end }])
+  }
+}
+/** The same time is never taken off twice. */
+function union(all: Gap[]): Gap[] {
+  const out: Gap[] = []
+  for (const g of all.toSorted((a, b) => a.from - b.from)) {
+    const last = out.at(-1)
+    if (last && g.from <= last.to) last.to = Math.max(last.to, g.to)
+    else out.push({ ...g })
+  }
+  return out
 }
 
 /** How many were going at once, at the most. */

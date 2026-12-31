@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { open, readFile, realpath, stat } from 'node:fs/promises'
-import { extname, isAbsolute, join, normalize } from 'node:path'
+import { extname, isAbsolute, normalize } from 'node:path'
 import { Readable } from 'node:stream'
 import { protocol, session } from 'electron'
-import { BIG, gitLetters, kindOf, looksBinary, type Kind, type Letter } from '../core/files'
+import { BIG, decode, kindOf, looksBinary, type Kind } from '../core/files'
 import { replaceFile } from './folders'
 
 export interface Doc {
@@ -18,16 +18,22 @@ export interface Doc {
   big: boolean
   /** Pictures and PDFs are drawn from the file itself. */
   drawn: boolean
+  /** Not UTF-8. Its letters are a best guess, so it can be read and not edited. */
+  odd: boolean
+  /** Which version of the file this is. Empty for one that cannot be edited. */
+  tag: string
 }
 
 const clean = (path: string): boolean => isAbsolute(path) && normalize(path) === path && !path.includes('\0')
+
+const tagOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('base64')
 
 export async function readDoc(path: string): Promise<Doc | null> {
   if (!clean(path)) return null
   const s = await stat(path).catch(() => null)
   if (!s?.isFile()) return null
   const kind = kindOf(path)
-  const base = { kind, size: s.size, stamp: `${s.mtimeMs}-${s.size}` }
+  const base = { kind, size: s.size, stamp: `${s.mtimeMs}-${s.size}`, tag: '', odd: false }
   if (kind === 'pdf' || (kind === 'image' && !path.toLowerCase().endsWith('.svg'))) return { ...base, text: null, big: false, drawn: true }
   const f = await open(path, 'r')
   try {
@@ -40,48 +46,27 @@ export async function readDoc(path: string): Promise<Doc | null> {
       n += bytesRead
     }
     const bytes = buf.subarray(0, n)
-    return looksBinary(bytes) ? { ...base, kind: 'code', text: null, big, drawn: false } : { ...base, text: bytes.toString('utf8'), big, drawn: kind === 'image' }
+    if (looksBinary(bytes)) return { ...base, kind: 'code', text: null, big, drawn: false }
+    // A long file can be cut in the middle of a character. That does not make it another encoding.
+    if (big) return { ...base, text: bytes.toString('utf8'), big, drawn: kind === 'image' }
+    const { text, odd } = decode(bytes)
+    return { ...base, text, odd, tag: tagOf(bytes), big, drawn: kind === 'image' }
   } finally {
     await f.close()
   }
 }
 
-/** Save, unless the file has changed since it was read. Then it is left alone, and what is there now comes back. */
-export async function saveDoc(path: string, text: string, base: string | null): Promise<{ saved: true } | { saved: false; disk: string | null }> {
+/**
+ * Save, unless the file is no longer the one that was read. `tag` says which that was, and null
+ * that there was none. If it has changed, it is left alone, and what is there now comes back.
+ */
+export async function saveDoc(path: string, text: string, tag: string | null): Promise<{ saved: boolean; doc: Doc | null }> {
   if (!clean(path)) throw new Error('That is not a file.')
-  const disk = await readFile(path, 'utf8').catch(() => null)
-  if (disk !== base && disk !== text) return { saved: false, disk }
-  await replaceFile(path, text)
-  return { saved: true }
-}
-
-// ------------------------------------------------------------------ git
-
-const git = (dir: string, ...args: string[]): Promise<string | null> =>
-  new Promise((ok) => {
-    // Looking must never take git's lock from someone who is using it, or run anything a repository asks for.
-    execFile('/usr/bin/git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: dir, maxBuffer: 32 * 1024 * 1024, timeout: 8000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } }, (e, out) => ok(e ? null : out))
-  })
-
-/** Letters for every changed file under these folders, and which folders have no repository. */
-export async function letters(roots: string[]): Promise<{ files: Record<string, Letter>; plain: string[] }> {
-  const files: Record<string, Letter> = {}
-  const plain: string[] = []
-  await Promise.all(
-    roots.map(async (root) => {
-      const top = (await git(root, 'rev-parse', '--show-toplevel'))?.trim()
-      if (!top) return void plain.push(root)
-      const out = await git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.')
-      if (out === null) return
-      // git gives the real path. The folder may have been opened through a link.
-      const real = await realpath(root).catch(() => root)
-      for (const [p, letter] of gitLetters(out)) {
-        const full = join(top, p)
-        files[full.startsWith(`${real}/`) ? join(root, full.slice(real.length + 1)) : full] = letter
-      }
-    })
-  )
-  return { files, plain }
+  const disk = await readFile(path).catch(() => null)
+  const bytes = Buffer.concat([disk && decode(disk).bom ? Buffer.from([0xef, 0xbb, 0xbf]) : Buffer.alloc(0), Buffer.from(text, 'utf8')])
+  if ((disk && tagOf(disk)) !== tag && !disk?.equals(bytes)) return { saved: false, doc: await readDoc(path) }
+  await replaceFile(path, bytes)
+  return { saved: true, doc: await readDoc(path) }
 }
 
 // ------------------------------------------------------------------ pictures, PDFs and web pages
@@ -116,11 +101,13 @@ export function serveFiles(devServer: string | undefined): void {
     const s = await stat(real).catch(() => null)
     if (!s?.isFile()) return new Response(null, { status: 404 })
     return new Response(Readable.toWeb(createReadStream(real)) as ReadableStream, {
-      headers: { 'content-type': type, 'content-length': String(s.size), 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', ...(type === 'application/pdf' ? {} : { 'content-security-policy': PAGE }) }
+      headers: { 'content-type': type, 'content-length': String(s.size), 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'x-dns-prefetch-control': 'off', ...(type === 'application/pdf' ? {} : { 'content-security-policy': PAGE }) }
     })
   })
   // The app has no reason to go online from its own window, so nothing shown in it can either.
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (d, done) => done({ cancel: !devServer || new URL(d.url).host !== new URL(devServer).host }))
+  // Hints such as preconnect are not requests, and would get past that. This leads them nowhere.
+  void session.defaultSession.setProxy({ mode: 'fixed_servers', proxyRules: '127.0.0.1:9' })
   const copying = (what: string): boolean => what === 'clipboard-sanitized-write'
   session.defaultSession.setPermissionRequestHandler((_w, what, done) => done(copying(what)))
   session.defaultSession.setPermissionCheckHandler((_w, what) => copying(what))

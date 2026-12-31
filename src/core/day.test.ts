@@ -49,6 +49,19 @@ describe('a day', () => {
     expect(readDay(D, list.slice(0, 3), at(23)).waited).toBe(min(30))
     expect(readDay(D, [{ at: at(1), event: 'here' }], at(23)).waited).toBe(0)
   })
+  it('counts work behind a lock screen, and nothing while the Mac sleeps', () => {
+    const both = (event: Entry['event'], t: number): Entry => ({ at: t, event })
+    const list = [e(at(17), 'a', 'asked'), both('away', at(17, 10)), both('asleep', at(18)), both('asleep', at(18, 1)), both('awake', at(20)), both('awake', at(20, 1)), e(at(20, 30), 'a', 'finished'), both('here', at(21)), e(at(21, 5), 'a', 'read')]
+    // Two hosts wrote the same sleep, a minute apart.
+    expect(readDay(D, list, at(22))).toMatchObject({ worked: min(60 + 30), waited: min(5) })
+    // Asleep and locked at once is only taken off once.
+    expect(readDay(D, [e(at(9), 'a', 'finished'), both('away', at(10)), both('asleep', at(11)), both('awake', at(12)), both('here', at(13))], at(14)).waited).toBe(min(120))
+  })
+  it('ends whatever was going on when its terminal starts again', () => {
+    const list = [e(at(9), 'a', 'asked'), e(at(9), 'b', 'finished'), { at: at(10), event: 'asleep' as const }, { at: at(20), event: 'awake' as const }, e(at(20), 'a', 'started'), e(at(20), 'b', 'started')]
+    expect(readDay(D, list, at(24))).toMatchObject({ worked: min(60), waited: min(60) })
+    expect(readDay('2026-01-16', list, at(48))).toMatchObject({ worked: 0, waited: 0, terminals: 0 })
+  })
   it('cuts work at midnight, and each day gets its own part', () => {
     const night = [e(at(23, 30), 'a', 'asked'), e(at(24, 20), 'a', 'finished'), e(at(24, 50), 'a', 'read')]
     expect(readDay(D, night, at(30))).toMatchObject({ worked: min(30), waited: 0 })

@@ -9,7 +9,7 @@ import { cut } from '../core/names'
 import { fitNote } from '../core/note'
 import type { Happening } from '../core/day'
 import type { CommandRecord, CreateOptions, Resume, TermInfo, Touched } from '../core/protocol'
-import { claudeLine } from '../core/paste'
+import { claudeLine, shellArg, shellPath } from '../core/paste'
 import { parse133, parse633, parse7, type Mark } from '../core/shellmarks'
 import { processCwd } from '../mac/cwd'
 import { Feeder, type Feedable } from './feeder'
@@ -97,7 +97,8 @@ export class HostTerm implements Feedable {
     const { cols, rows } = opts
     this.nonce = start.nonce
     this.key = start.key
-    if (opts.carryOn && SESSION.test(opts.carryOn.session)) this.launch = `claude --resume ${opts.carryOn.session}`
+    const same = opts.carryOn
+    if (same) this.launch = ['claude', ...(same.session && SESSION.test(same.session) ? ['--resume', same.session] : []), ...same.args.map((a) => (/^[\w./:@%+-][\w./:=@%+-]*$/.test(a) ? a : shellArg(a, basename(start.shell))))].join(' ')
     else this.launch = opts.claude === undefined ? opts.launch : claudeLine(opts.claude, basename(start.shell))
     this.screen = new Terminal({ cols, rows, scrollback: SCROLLBACK, allowProposedApi: true })
     this.screen.loadAddon(this.serializer as never)
@@ -132,7 +133,7 @@ export class HostTerm implements Feedable {
       agent: null,
       rang: null,
       resume: opts.resume ?? null,
-      env: opts.env?.bin ? { id: opts.env.id, label: opts.env.label } : null,
+      env: opts.env?.bin ? { id: opts.env.id, label: opts.env.label, ...(opts.env.at ? { at: opts.env.at } : {}) } : null,
       settingsFile: opts.settingsFile ?? null
     }
     this.proc.onData((d) => this.take(d as unknown as Buffer))
@@ -397,7 +398,8 @@ export class HostTerm implements Feedable {
     if (!r || this.info.running || !SESSION.test(r.session)) return
     this.set({ resume: null })
     // Anything half typed is taken away first, or it would become part of the command.
-    this.reply(`\x05\x15claude --resume ${r.session}\r`)
+    const there = r.cwd && r.cwd !== this.info.cwd ? `cd ${shellPath(r.cwd)} && ` : ''
+    this.reply(`\x05\x15${there}claude --resume ${r.session}\r`)
   }
 
   private report(news: News): void {
@@ -409,7 +411,7 @@ export class HostTerm implements Feedable {
   }
 
   /** Every change of state is one line in the record. */
-  private tellRecord(was: Agent | null, now: Agent | null): void {
+  tellRecord(was: Agent | null, now: Agent | null): void {
     if (was && !now) return void (was.st === 'ready' || this.on.happened(this, 'done'))
     if (!now || (was?.st === now.st && was.askedAt === now.askedAt && was.session === now.session)) return
     if (now.st === 'work') {
@@ -452,7 +454,8 @@ export class HostTerm implements Feedable {
   memo(): { cwd: string; agent: Resume | null } {
     const a = this.tracker.agent
     // A session nobody asked anything in has nothing to go back to.
-    return { cwd: this.info.cwd, agent: a && (a.asked || a.old) && !a.approx ? { session: a.session, title: a.title } : this.info.resume }
+    // It is picked up again in the folder it was started in.
+    return { cwd: a?.cwd ?? this.info.cwd, agent: a && (a.asked || a.old) && !a.approx ? { session: a.session, title: a.title, ...(a.cwd ? { cwd: a.cwd } : {}) } : this.info.resume }
   }
 
   /** For shells that do not report: see what is in front, and where the shell is. */

@@ -29,8 +29,12 @@ export interface Agent {
   title: string | null
   /** In plain words, what it needs or is waiting for. */
   why: string | null
-  /** Pieces of background work still running. */
+  /** Pieces of background work it is waiting on. */
   left: number
+  /** Everything it had left running when it last stopped, servers included. Ending the terminal ends these too. */
+  behind: number
+  /** The folder it was started in, which is where it can be picked up again. */
+  cwd: string | null
   note: Note | null
   /** It stopped with an error, rather than to ask something. */
   broke: boolean
@@ -134,7 +138,7 @@ export class Tracker {
   private fresh(e: ClaudeEvent, now: number): void {
     this.rang = null
     this.pending = []
-    this.agent = { session: str(e.session_id), file: str(e.transcript_path), st: 'ready', at: now, asked: null, askedAt: null, title: str(e.session_title) || null, why: null, left: 0, note: null, broke: false, old: ['resume', 'fork'].includes(str(e.source)), approx: false }
+    this.agent = { session: str(e.session_id), file: str(e.transcript_path), st: 'ready', at: now, asked: null, askedAt: null, title: str(e.session_title) || null, why: null, left: 0, behind: 0, cwd: str(e.cwd) || null, note: null, broke: false, old: ['resume', 'fork'].includes(str(e.source)), approx: false }
   }
 
   event(e: ClaudeEvent, now: number): News {
@@ -206,6 +210,7 @@ export class Tracker {
       case 'Stop': {
         const tasks = list(e.background_tasks).filter((t) => !(t.type === 'shell' && isServer(str(t.command))))
         const left = tasks.length + list(e.session_crons).filter((c) => c.recurring === false).length
+        this.agent = { ...a, behind: list(e.background_tasks).length }
         this.stopAt = now
         const stopped = this.stopped
         this.stopped = false

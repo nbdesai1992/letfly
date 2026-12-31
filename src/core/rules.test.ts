@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ago, cut, folderName, inside, rootOf, tilde, under, type Named } from './names'
 import { arrange, badName, baseName, iconFor, join, litFolder, parent, rowFor, wouldRun } from './tree'
 import { claudeLine, safePaste, shellArg, shellPath, shellPaths } from './paste'
-import { freshState, readState, restartedLine, switchedLine } from './state'
+import { freshState, leftLine, readState, restartedLine, switchedLine } from './state'
 import { commandFor, SHORTCUTS, type Command, type Key } from './keys'
 
 const H = '/Users/me'
@@ -111,6 +111,10 @@ describe('saved state', () => {
     expect(readState({ tabs: ['/a'], tab: '/gone' }).tab).toBe('/a')
     expect(switchedLine('Node 22', '.env')).toContain('Started again in Node 22, with .env')
     expect(switchedLine('Login shell', null)).not.toContain('with')
+    expect(switchedLine('Node 22', '.env', ['PATH'], true)).toMatch(/could not be carried over[\s\S]*PATH in \.env would change how programs start, so it was left out/)
+    expect(leftLine('.env', ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])).toContain('A, B, C, D, E, F and 2 more in .env')
+    expect(readState({ agreed: { '/a': { env: 'x', label: 'X', over: '', start: '[]', no: 'n', other: 1 }, b: {} } }).agreed).toEqual({ '/a': { env: 'x', label: 'X', over: '', start: '[]', no: 'n' } })
+    expect(readState({ terms: { a: { cwd: '/x', env: 'e', envAt: '/p', file: '.env', fileAt: '/q' } } }).terms.a).toEqual({ cwd: '/x', shell: '', env: 'e', envAt: '/p', file: '.env', fileAt: '/q' })
     expect(s.settings).toEqual({ fontSize: 28, shell: '', optionIsMeta: true, notify: true, badge: true, record: true })
     expect(s.window.width).toBe(1100)
     expect(s.desk.cols).toEqual([['a']])

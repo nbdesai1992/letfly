@@ -42,7 +42,7 @@ export interface TermInfo {
   /** A Claude session that was here before the Mac restarted, and can be picked up again. */
   resume: Resume | null
   /** The environment it was started in. Null is the login shell. */
-  env: { id: string; label: string } | null
+  env: { id: string; label: string; at?: string } | null
   /** The settings file whose values it was given. Its name only. */
   settingsFile: string | null
 }
@@ -56,6 +56,8 @@ export interface Touched {
 export interface Resume {
   session: string
   title: string | null
+  /** The folder it was started in. */
+  cwd?: string
 }
 
 export interface CreateOptions {
@@ -71,8 +73,8 @@ export interface CreateOptions {
   /** Old text to show above a fresh shell, after a reboot. */
   restore?: string
   resume?: Resume
-  /** Resume this session as soon as the shell is ready. */
-  carryOn?: Resume
+  /** Open Claude Code as soon as the shell is ready, with this conversation if there is one, and the options it had. */
+  carryOn?: { session: string | null; args: string[] }
   env?: Env | null
   settingsFile?: string | null
   /** Values from a settings file. They go straight into the shell's environment and are never written anywhere. */

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { AppEvent, Bridge } from '../core/bridge'
 import type { FolderInfo } from '../main/folders'
+import { agreement, type Workspace } from '../core/workspace'
 import * as D from '../core/desk'
 import type { Command } from '../core/keys'
 import { cut } from '../core/names'
@@ -31,8 +32,9 @@ export type Sheet =
   | { kind: 'approx' }
   | { kind: 'folder'; path: string }
   /** The folder's settings want to run something, or use programs of its own. */
-  | { kind: 'ask'; path: string; info: FolderInfo }
-  | { kind: 'unsaved'; path: string }
+  | { kind: 'ask'; path: string; info: FolderInfo; run: boolean }
+  | { kind: 'unsaved'; path: string; stay?: boolean }
+  | { kind: 'quit'; files: string[] }
   | { kind: 'tidy'; ids: string[] }
 
 export interface Menu {
@@ -193,6 +195,8 @@ export function swapIn(id: string, target: string): void {
 
 export interface Start {
   cwd: string
+  /** Gets the same tools as this terminal. */
+  like?: string
   claude?: boolean
   message?: string
   /** A command to start with, from the folder's settings. */
@@ -210,7 +214,7 @@ export async function newTerminal(o: Start): Promise<string | null> {
   const slow = window.setTimeout(() => say('Getting ready. macOS checks a new version the first time it runs.'), 700)
   try {
     const task = o.message?.trim() ? cut(o.message, 40) : undefined
-    const info = await app.create({ id, cwd: o.cwd, ...(o.claude ? { claude: o.message ?? '' } : {}), ...(o.run ? { run: o.run } : {}), ...(task ? { task } : {}), ...(o.env !== undefined ? { env: o.env } : {}), ...(o.file !== undefined ? { file: o.file } : {}), from: D.current(state.desk) })
+    const info = await app.create({ id, cwd: o.cwd, ...(o.claude ? { claude: o.message ?? '' } : {}), ...(o.run ? { run: o.run } : {}), ...(task ? { task } : {}), ...(o.env !== undefined ? { env: o.env } : {}), ...(o.file !== undefined ? { file: o.file } : {}), ...(o.like ? { like: o.like } : {}), from: D.current(state.desk) })
     set({ terms: { ...state.terms, [id]: { ...info, since: Date.now(), ...(task ? { task } : {}) } } })
     const placed = D.place(state.desk, id, o.near ?? state.desk.focus)
     // A full desk is left alone. The new terminal opens over it instead.
@@ -248,7 +252,7 @@ export function markUnread(id: string): void {
 
 export function split(id: string): void {
   const t = state.terms[id]
-  if (t && !D.isFull(state.desk)) void newTerminal({ cwd: t.cwd, near: id, env: t.env?.id ?? 'login', file: t.settingsFile })
+  if (t && !D.isFull(state.desk)) void newTerminal({ cwd: t.cwd, near: id, like: id })
 }
 
 export function askClose(id: string): void {
@@ -338,16 +342,50 @@ export async function folderInfo(path: string): Promise<FolderInfo> {
   return i
 }
 
+/** Questions that wait for the sheet in front of them to close. */
+let waiting: Sheet[] = []
+/** What was last asked about each folder, so that closing the question is answer enough for now. */
+const shown = new Map<string, string>()
+function ask(path: string, info: FolderInfo, start: boolean): void {
+  shown.set(path, agreement(info.workspace))
+  waiting = [...waiting.filter((w) => !(w.kind === 'ask' && w.path === path)), { kind: 'ask', path, info, run: start }]
+  nextQuestion()
+}
+function nextQuestion(): void {
+  if (state.sheet || !waiting.length) return
+  const [first, ...rest] = waiting
+  waiting = rest
+  set({ sheet: first })
+}
+subscribe(nextQuestion)
+
 /** A folder was just opened. Start what its settings ask for, but only what you have said yes to. */
 export async function openWith(path: string): Promise<void> {
   const i = await folderInfo(path).catch(() => null)
   if (!i || i.path !== path) return
-  if (i.asks) set({ sheet: { kind: 'ask', path, info: i } })
-  else await startAll(path, i)
+  if (i.asks) ask(path, i, true)
+  else await startAll(path, i.workspace)
 }
 
-export async function startAll(path: string, i: FolderInfo): Promise<void> {
-  for (const s of i.workspace.start) await newTerminal(s.run === 'claude' ? { cwd: path, claude: true } : { cwd: path, run: s.run })
+/** Settings can change under an open folder, with a pull for instance. That is a new question, once. */
+export async function checkFolders(): Promise<void> {
+  for (const path of state.roots) {
+    const i = await folderInfo(path).catch(() => null)
+    const s = state.sheet
+    if (i?.path === path && i.asks && !i.declined && shown.get(path) !== agreement(i.workspace) && !(s?.kind === 'ask' && s.path === path) && state.roots.includes(path)) ask(path, i, false)
+  }
+}
+
+/** Its settings, or the question about them if that is still open. */
+export async function folderSettings(path: string): Promise<void> {
+  const i = await folderInfo(path).catch(() => null)
+  // With nothing open there yet, a yes also starts what it asks for.
+  if (i?.asks && i.path === path) set({ sheet: { kind: 'ask', path, info: i, run: !Object.values(state.terms).some((t) => t.cwd === path || t.cwd.startsWith(`${path}/`)) } })
+  else set({ sheet: { kind: 'folder', path } })
+}
+
+export async function startAll(path: string, w: Workspace): Promise<void> {
+  for (const s of w.start) await newTerminal(s.run === 'claude' ? { cwd: path, claude: true } : { cwd: path, run: s.run })
 }
 
 /** The same terminal, started again in another environment. */
@@ -423,6 +461,9 @@ export function setFont(size: number): void {
 let openNew: (path: string) => void = () => {}
 export const onNewFile = (fn: typeof openNew): void => void (openNew = fn)
 
+/** The Files view knows what is not saved. */
+let quitting: () => void = () => {}
+export const onQuit = (fn: typeof quitting): void => void (quitting = fn)
 /** The Files view closes its own tabs, since it knows what is not saved. */
 let closing: (path: string) => void = () => {}
 export const onCloseTab = (fn: typeof closing): void => void (closing = fn)
@@ -503,11 +544,12 @@ function hear(e: AppEvent): void {
     if (state.entries[e.dir]) void load(e.dir).then(rewatch)
     for (const fn of fileSubs) fn(e.dir)
   } else if (e.t === 'touched') set({ touched: e.files })
+  else if (e.t === 'quitting') quitting()
   else if (e.t === 'full') set({ full: e.on })
   else if (e.t === 'show' && state.terms[e.id]) look(e.id)
 }
 
-export async function begin(): Promise<{ test: boolean }> {
+export async function begin(): Promise<Awaited<ReturnType<typeof app.start>>> {
   // Listen before asking, so nothing said in between is missed.
   const early: AppEvent[] = []
   app.on((e) => (state.ready ? hear(e) : early.push(e)))
@@ -522,7 +564,8 @@ export async function begin(): Promise<{ test: boolean }> {
   if (state.side === 'ex') await Promise.all(state.open.map(load))
   rewatch()
   setInterval(() => set({ now: Date.now() }), 20_000)
-  return { test: s.test }
+  void checkFolders()
+  return s
 }
 
 export const nameOf = (path: string): string => (path === state.home ? '~' : baseName(path) || '/')

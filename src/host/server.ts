@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { PROTOCOL, FrameReader, frameData, frameJson, type CreateOptions, type FromHost, type ToHost, type Touched } from '../core/protocol'
 import { BEAT } from '../core/steady'
+import { safeVars } from '../core/workspace'
 import { hangUp } from './client'
 import { Feeder } from './feeder'
 import { Recorder } from './record'
@@ -54,11 +55,6 @@ export function writeWhole(path: string, data: string): void {
   const tmp = `${path}.${process.pid}.tmp`
   writeFileSync(tmp, data, { mode: 0o600 })
   renameSync(tmp, path)
-}
-
-/** Values from a settings file, without names that would change how the shell itself starts. */
-function cleanVars(vars: Record<string, string> = {}): Record<string, string> {
-  return Object.fromEntries(Object.entries(vars).filter(([k, v]) => /^[A-Za-z_]\w*$/.test(k) && typeof v === 'string' && !/^(LETFLY_|ELECTRON_|DYLD_|LD_)|^(PATH|HOME|SHELL|TERM|ZDOTDIR|BASH_ENV|ENV|PROMPT_COMMAND|IFS|USER|LOGNAME)$/.test(k)))
 }
 
 interface Client {
@@ -276,7 +272,12 @@ export class HostServer {
         this.send(c, { t: 'words', re: m.rq, text: term?.words(SCROLLBACK) ?? '' })
         break
       case 'about':
-        this.diary.about(m.roots, m.record)
+        // Whatever is going on ends here in the record, or begins, so nothing is left open.
+        if (this.diary.writing && !m.record) for (const t of this.terms.values()) if (t.info.agent && t.info.agent.st !== 'ready') this.diary.write('done', t.info)
+        if (!this.diary.writing && m.record) {
+          this.diary.about(m.roots, true)
+          for (const t of this.terms.values()) t.tellRecord(null, t.info.agent)
+        } else this.diary.about(m.roots, m.record)
         break
       case 'note':
         if (term) this.diary.write(m.event, { id: m.id, cwd: term.info.cwd })
@@ -304,7 +305,7 @@ export class HostServer {
     const key = randomBytes(12).toString('hex')
     const s = shellStart(shell, this.cfg.shellDir, nonce, this.cfg.binDir, process.env)
     const picked: Record<string, string> = opts.env?.bin ? { LETFLY_ENV: opts.env.bin, LETFLY_ENV_SET: Object.entries(opts.env.set).map(([k, v]) => `${k}=${v}`).join('\n') } : {}
-    const env = { ...baseEnv(process.env, this.cfg.version), ...cleanVars(opts.vars), ...picked, SHELL: shell, LETFLY_TERM: opts.id, LETFLY_EVENTS: this.eventsPath, LETFLY_KEY: key, LETFLY_CLAUDE: this.cfg.claudeDir, ...s.env }
+    const env = { ...baseEnv(process.env, this.cfg.version), ...safeVars(opts.vars ?? {}).vars, ...picked, SHELL: shell, LETFLY_TERM: opts.id, LETFLY_EVENTS: this.eventsPath, LETFLY_KEY: key, LETFLY_CLAUDE: this.cfg.claudeDir, ...s.env }
     const t = new HostTerm({ ...opts, cwd }, { shell, args: s.args, env, nonce, key, marks: s.marks }, this.feeder, {
       data: (x, bytes) => {
         const f = frameData(x.info.id, bytes)
@@ -377,6 +378,7 @@ export class HostServer {
 
   leave(code = 0): void {
     this.saveScreens()
+    this.diary.note()
     clearInterval(this.saver)
     clearInterval(this.heart)
     this.record = null

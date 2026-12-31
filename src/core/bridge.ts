@@ -8,13 +8,19 @@ import type { Workspace } from './workspace'
 import type { Doc } from '../main/docs'
 import type { FolderInfo } from '../main/folders'
 
+export interface Draft {
+  text: string
+  base: string
+  tag: string | null
+}
+
 /** Everything the interface may ask of the app. Nothing else is reachable from it. */
 export interface Bridge {
-  start(): Promise<{ state: AppState; terms: TermInfo[]; silent: string[]; home: string; shells: string[]; test: boolean }>
+  start(): Promise<{ state: AppState; terms: TermInfo[]; silent: string[]; home: string; shells: string[]; test: boolean; drafts: Record<string, Draft>; quitting: boolean }>
   save(patch: Partial<AppState>): void
 
-  /** With `claude`, starts Claude Code with that first message, which may be empty. */
-  create(o: { id: string; cwd: string; claude?: string; run?: string; task?: string; env?: string; file?: string | null; from?: string | null }): Promise<TermInfo>
+  /** With `claude`, starts Claude Code with that first message, which may be empty. `like` gives it the tools of another terminal. */
+  create(o: { id: string; cwd: string; claude?: string; run?: string; task?: string; env?: string; file?: string | null; like?: string; from?: string | null }): Promise<TermInfo>
   /** Starts a terminal again as `next`, in another environment. The old one is left for the caller to close. */
   switchEnv(id: string, next: string, to: { env?: string; file?: string | null }): Promise<TermInfo>
   /** For the record: someone moved this terminal. */
@@ -22,6 +28,7 @@ export interface Bridge {
 
   folder(path: string): Promise<FolderInfo>
   agree(folder: string, seen: Workspace): Promise<FolderInfo>
+  decline(folder: string, seen: Workspace): void
   saveWorkspace(folder: string, w: Workspace): Promise<FolderInfo>
   attach(id: string, n: number): void
   detach(id: string): void
@@ -45,9 +52,15 @@ export interface Bridge {
   commands(id: string): Promise<CommandRecord[]>
   theme(c: { fg: string; bg: string; cursor: string }): void
 
-  readDoc(path: string): Promise<Doc | null>
-  /** Saves only if the file is still what `base` says it was. Null says it is gone. */
-  saveDoc(path: string, text: string, base: string | null): Promise<{ saved: true } | { saved: false; disk: string | null }>
+  /** `looking` when it is on screen for someone to see. */
+  readDoc(path: string, looking?: boolean): Promise<Doc | null>
+  /** Saves only if the file is still the version `tag` names. Null says there is none. What is there now comes back. */
+  saveDoc(path: string, text: string, tag: string | null): Promise<{ saved: boolean; doc: Doc | null }>
+  /** Words typed and not saved, kept by the app in case the window goes away. */
+  draft(path: string, d: Draft | null): void
+  /** Quit without asking again, or not after all. */
+  quitNow(): void
+  quitLater(): void
   letters(roots: string[]): Promise<{ files: Record<string, Letter>; plain: string[] }>
 
   day(date: string): Promise<{ text: string; before: string; first: string } | null>
@@ -83,3 +96,5 @@ export type AppEvent =
   /** Bring this terminal forward. Someone clicked its notification. */
   | { t: 'show'; id: string }
   | { t: 'full'; on: boolean }
+  /** Someone is quitting, and there are words that are not saved. */
+  | { t: 'quitting' }

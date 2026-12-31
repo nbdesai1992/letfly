@@ -1,4 +1,5 @@
 import { emptyDesk, type Desk } from './desk'
+import type { Agreed } from './envs'
 
 /** What the app remembers between launches. */
 export interface SavedTerm {
@@ -9,14 +10,9 @@ export interface SavedTerm {
   /** The environment it was started in, and the settings file it was given. Names only. */
   env?: string
   file?: string
-}
-
-/** What someone said yes to for a folder. Kept here, and never in the folder itself. */
-export interface Agreed {
-  /** The environment picked there, which new terminals use. */
-  env?: string
-  /** Exactly which commands may run when it is opened. */
-  start?: string
+  /** The folders those came from. The terminal may have moved on to another one since. */
+  envAt?: string
+  fileAt?: string
 }
 
 export interface Settings {
@@ -89,7 +85,7 @@ export function readState(raw: unknown): AppState {
   const terms: Record<string, SavedTerm> = {}
   for (const [id, t] of Object.entries(obj(s.terms))) {
     const o = obj(t)
-    if (typeof o.cwd === 'string') terms[id] = { cwd: o.cwd, shell: typeof o.shell === 'string' ? o.shell : '', ...some(o, 'task'), ...some(o, 'env'), ...some(o, 'file') }
+    if (typeof o.cwd === 'string') terms[id] = { cwd: o.cwd, shell: typeof o.shell === 'string' ? o.shell : '', ...some(o, 'task'), ...some(o, 'env'), ...some(o, 'file'), ...some(o, 'envAt'), ...some(o, 'fileAt') }
   }
   return {
     v: 1,
@@ -112,7 +108,7 @@ export function readState(raw: unknown): AppState {
       badge: bool(set.badge, true),
       record: bool(set.record, true)
     },
-    agreed: Object.fromEntries(Object.entries(obj(s.agreed)).filter(([p]) => p.startsWith('/')).map(([p, a]) => [p, { ...some(obj(a), 'env'), ...some(obj(a), 'start') }])),
+    agreed: Object.fromEntries(Object.entries(obj(s.agreed)).filter(([p]) => p.startsWith('/')).map(([p, a]) => [p, { ...some(obj(a), 'env'), ...some(obj(a), 'label'), ...some(obj(a), 'over'), ...some(obj(a), 'start'), ...some(obj(a), 'no') }])),
     tabs,
     tab: typeof s.tab === 'string' && tabs.includes(s.tab) ? s.tab : (tabs[0] ?? null),
     window: {
@@ -125,7 +121,11 @@ export function readState(raw: unknown): AppState {
 }
 
 /** The line shown where a terminal was started again in another environment. */
-export const switchedLine = (label: string, file: string | null): string => `\x1b[0m\r\n\x1b[2m── Started again in ${label}${file ? `, with ${file}` : ''} ──\x1b[0m\r\n\r\n`
+export const switchedLine = (label: string, file: string | null, left: string[] = [], lost = false): string =>
+  `\x1b[0m\r\n\x1b[2m── Started again in ${label}${file ? `, with ${file}` : ''} ──${lost ? '\r\n   Some of the options it was started with could not be carried over.' : ''}${left.length ? leftOut(file!, left) : ''}\x1b[0m\r\n\r\n`
+const leftOut = (file: string, left: string[]): string => `\r\n   ${left.slice(0, 6).join(', ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''} in ${file} would change how programs start, so ${left.length === 1 ? 'it was' : 'they were'} left out.`
+/** Shown above a new shell when a settings file asked for more than it gets. */
+export const leftLine = (file: string, left: string[]): string => `\x1b[2m${leftOut(file, left).trimStart()}\x1b[0m\r\n\r\n`
 
 /** The line shown between old text and a new shell after the Mac restarted. */
 export function restartedLine(when: Date): string {

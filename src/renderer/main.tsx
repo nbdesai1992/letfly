@@ -4,12 +4,12 @@ import './style.css'
 import { commandFor } from '../core/keys'
 import { startDragging } from './drag'
 import { Stage } from './Desk'
-import { openFile, save, shut, startFiles } from './opened'
+import { askQuit, openFile, save, shut, startFiles } from './opened'
 import { Explorer } from './Explorer'
 import { Card, Ghost, listenForMenus, Menu, Sheet, Tip } from './Overlays'
 import { pretendFront, pretendIdle, startWatching } from './eyes'
 import { Bar, Next, Rail, Terms } from './Side'
-import { app, begin, get, look, newTerminal, onCloseTab, onNewFile, onSave, openWith, run, set, subscribe, toBackground, toDesk, use } from './store'
+import { app, begin, get, look, newTerminal, onCloseTab, onNewFile, onQuit, onSave, openWith, run, set, subscribe, toBackground, toDesk, use } from './store'
 import { startViews, syncViews, views } from './views'
 
 function App() {
@@ -50,7 +50,7 @@ window.addEventListener('keydown', (e) => {
 }, true)
 
 startViews()
-void begin().then(({ test }) => {
+void begin().then((started) => {
   app.on((e) => {
     if (e.t === 'command') run(e.command, 'menu', clear)
   })
@@ -58,7 +58,9 @@ void begin().then(({ test }) => {
   syncViews()
   startDragging()
   startWatching()
-  startFiles()
+  startFiles(started.drafts)
+  onQuit(askQuit)
+  if (started.quitting) askQuit()
   onCloseTab(shut)
   onSave((p) => void save(p))
   onNewFile((p) => void openFile(p, { edit: true }))
@@ -71,5 +73,5 @@ void begin().then(({ test }) => {
     }
   })
   // For the app's own tests, which read terminals and state directly.
-  if (test) Object.assign(window, { lf: { get, set, views, pretendFront, pretendIdle, openWith, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
+  if (started.test) Object.assign(window, { lf: { get, set, views, pretendFront, pretendIdle, openWith, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
 })

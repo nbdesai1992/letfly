@@ -23,18 +23,20 @@ for path in sorted(glob.glob(os.path.join(folder, '*.jsonl'))):
         if t < day_to: events.append((t, e['event'], e.get('terminal')))
 events.sort(key=lambda e: e[0])
 
-state, away, last = {}, False, day_from
+state, away, asleep, last = {}, False, False, day_from
 waited = worked = 0
 for t, event, who in events + [(day_to, 'end', None)]:
     span = t - last
     if span > 0:
-        worked += span * sum(s == 'work' for s in state.values())
-        if not away: waited += span * sum(s == 'back' for s in state.values())
+        if not asleep: worked += span * sum(s == 'work' for s in state.values())
+        if not away and not asleep: waited += span * sum(s == 'back' for s in state.values())
     last = max(last, t)
     if event == 'away': away = True
     elif event == 'here': away = False
+    elif event == 'asleep': asleep = True
+    elif event == 'awake': asleep = False
     elif event in ('asked', 'answered'): state[who] = 'work'
     elif event == 'finished': state[who] = 'back'
     elif event in ('read', 'needs_you'): state[who] = event
-    elif event in ('done', 'closed'): state.pop(who, None)
+    elif event in ('started', 'done', 'closed'): state.pop(who, None)
 print(json.dumps({'waited': waited, 'worked': worked}))

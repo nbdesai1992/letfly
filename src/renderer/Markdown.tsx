@@ -6,7 +6,13 @@ import { app } from './store'
 
 /** Where a link or picture in a file points, when it is another file on this Mac. */
 function fileAt(path: string, href: string): string {
-  const clean = decodeURIComponent(href.replace(/[#?].*$/, ''))
+  const raw = href.replace(/[#?].*$/, '')
+  let clean = raw
+  try {
+    clean = decodeURIComponent(raw)
+  } catch {
+    // A name with a percent sign in it, such as 100%.png.
+  }
   const out: string[] = []
   for (const p of (clean.startsWith('/') ? clean : `${parent(path)}/${clean}`).split('/')) {
     if (p === '..') out.pop()

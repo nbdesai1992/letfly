@@ -21,6 +21,18 @@ export function kindOf(path: string): Kind {
 /** Text has no zero bytes. A look at the start is enough, as git does it. */
 export const looksBinary = (start: Uint8Array): boolean => start.subarray(0, 8000).includes(0)
 
+/** A file's text, and whether it really is text we can write back without changing the rest of it. */
+export function decode(bytes: Uint8Array): { text: string; odd: boolean; bom: boolean } {
+  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+  const body = bom ? bytes.subarray(3) : bytes
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body), odd: false, bom }
+  } catch {
+    // An older encoding, most often this one. Good enough to read, and not to save.
+    return { text: new TextDecoder('windows-1252').decode(body), odd: true, bom }
+  }
+}
+
 /** One line of a settings file, with its value kept apart so it is never shown by accident. */
 export interface EnvLine {
   /** What is safe to show: a name, a comment, or an empty line. */
@@ -38,13 +50,16 @@ export function envLines(text: string): EnvLine[] {
       if (ends(l, open.quote)) open = null
       continue
     }
+    // A setting that was commented out still has its value in it.
+    const m = /^(\s*(?:#[#\s]*)?(?:export\s+)?[\w.-]+\s*[=:])(.*)$/.exec(l)
     if (!l.trim() || /^\s*#/.test(l)) {
-      out.push({ shown: l, value: null })
+      if (m && m[2]!.trim() && (m[1]!.endsWith('=') || !/\s/.test(m[2]!.trim()))) out.push({ shown: m[1]!, value: m[2]! })
+      // Neither is a comment the place for something that looks like a key.
+      else out.push({ shown: l.replace(/(?=\S*\d)(?=\S*[a-zA-Z])\S{16,}/g, '••••••••'), value: null })
       continue
     }
-    const m = /^(\s*(?:export\s+)?[\w.-]+\s*=)(.*)$/.exec(l)
     // Not a name and a value, so it could be anything, a key that lost its name included.
-    const line: EnvLine = m ? { shown: m[1]!, value: m[2]! } : { shown: '', value: l }
+    const line: EnvLine = m?.[1]?.endsWith('=') ? { shown: m[1], value: m[2]! } : { shown: '', value: l }
     out.push(line)
     const quote = /^\s*(["'`])/.exec(line.value!)?.[1]
     if (quote && !ends(line.value!.trim().slice(1), quote)) open = { line, quote }

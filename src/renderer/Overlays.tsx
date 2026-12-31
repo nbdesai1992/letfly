@@ -7,10 +7,10 @@ import { openTerminal } from './Explorer'
 import { doing, Mark } from './Desk'
 import { FILE, plainlyShown, type Start, type Workspace } from '../core/workspace'
 import type { FolderInfo } from '../main/folders'
-import { openFile, save, shut } from './opened'
+import { openFile, saveAllAndQuit, saveThen, shut, stopEditing } from './opened'
 import { Reminder } from './Summary'
 import { I } from './icons'
-import { addFolder, app, askClose, folderInfo, get, markUnread, nameOf, newTerminal, removeFolder, say, set, startAll, startMaking, switchEnv, toBackground, toDesk, use, type Menu as MenuState } from './store'
+import { addFolder, app, askClose, folderInfo, folderSettings, get, markUnread, nameOf, newTerminal, removeFolder, say, set, startAll, startMaking, switchEnv, toBackground, toDesk, use, type Menu as MenuState } from './store'
 import { parent } from '../core/tree'
 
 type Item = { m: string; label: string; icon?: React.ReactNode; run: () => void } | null
@@ -24,7 +24,7 @@ function itemsFor(on: MenuState['on']): Item[] {
       { m: 'nd', label: 'New Folder…', run: () => startMaking(true, on.path) },
       null,
       { m: 'add', label: 'Add Folder to Workspace…', run: () => void addFolder() },
-      { m: 'set', label: 'Folder Settings…', run: () => set({ sheet: { kind: 'folder', path: on.path } }) },
+      { m: 'set', label: 'Folder Settings…', run: () => void folderSettings(on.path) },
       ...(on.root ? [{ m: 'rm', label: 'Remove Folder from Workspace', run: () => removeFolder(on.path) }] : [])
     ]
   if (on.kind === 'file')
@@ -54,8 +54,11 @@ function itemsFor(on: MenuState['on']): Item[] {
 function EnvMenu({ id, folder }: { id: string; folder: FolderInfo }) {
   const t = use((s) => s.terms[id])
   if (!t) return null
-  const busy = t.agent ? ['work', 'ask'].includes(t.agent.st) : !!t.running
-  const now = t.env?.id ?? 'login'
+  const a = t.agent
+  const busy = a ? ['work', 'ask'].includes(a.st) || !!a.behind : !!t.running
+  // It may still have the one from a folder it has since left.
+  const here = !t.env?.at || t.env.at === folder.path || !t.env.id.startsWith('venv:')
+  const now = here ? (t.env?.id ?? 'login') : ''
   const pick = (to: { env?: string; file?: string | null }): void => {
     set({ menu: null })
     if ((to.env !== undefined && to.env !== now) || (to.file !== undefined && to.file !== t.settingsFile)) void switchEnv(id, to)
@@ -63,6 +66,7 @@ function EnvMenu({ id, folder }: { id: string; folder: FolderInfo }) {
   return (
     <>
       <h4>Environment for this terminal</h4>
+      {!here && <button role="menuitemradio" aria-checked disabled>{t.env!.label} from {nameOf(t.env!.at!)}</button>}
       {folder.envs.map((e) => <button key={e.id} role="menuitemradio" aria-checked={e.id === now} data-pe={e.label} disabled={busy} onClick={() => pick({ env: e.id })}>{e.label}</button>)}
       {(folder.files.length > 0 || t.settingsFile) && (
         <>
@@ -71,9 +75,9 @@ function EnvMenu({ id, folder }: { id: string; folder: FolderInfo }) {
           <button role="menuitemradio" aria-checked={!t.settingsFile} data-pf="None" disabled={busy} onClick={() => pick({ file: null })}>None</button>
         </>
       )}
-      <p>{busy ? 'It is busy. You can change this when it comes back.' : t.agent ? 'It starts again in the one you pick and keeps the conversation.' : 'The shell starts again in the one you pick.'}</p>
+      <p>{busy ? (a && !['work', 'ask'].includes(a.st) ? 'Something Claude started here is still running. You can change this once it has ended.' : 'It is busy. You can change this when it comes back.') : a?.approx ? 'It starts again in the one you pick, with a new conversation. Letfly cannot tell which one this is.' : a ? 'It starts again in the one you pick and keeps the conversation.' : 'The shell starts again in the one you pick.'}</p>
       <hr />
-      <button data-m="set" onClick={() => set({ menu: null, sheet: { kind: 'folder', path: folder.path } })}>Settings for {nameOf(folder.path)}</button>
+      <button data-m="set" onClick={() => (set({ menu: null }), void folderSettings(folder.path))}>Settings for {nameOf(folder.path)}</button>
     </>
   )
 }
@@ -209,8 +213,8 @@ function FolderSettings({ path }: { path: string }) {
     try {
       const i = await app.saveWorkspace(info.path, w)
       set({ sheet: null, folders: { ...get().folders, [i.path]: i } })
-    } catch {
-      say('The settings could not be saved in this folder.')
+    } catch (e) {
+      say(inWords(e, 'The settings could not be saved in this folder.'))
     }
   }
   return (
@@ -248,56 +252,91 @@ function FolderSettings({ path }: { path: string }) {
 }
 
 /** Before anything from a folder's settings runs, or its own programs are used. The commands are shown exactly. */
-function AskFolder({ path, info }: { path: string; info: FolderInfo }) {
+function AskFolder({ path, info, run }: { path: string; info: FolderInfo; run: boolean }) {
   const w = info.workspace
   const no = useRef<HTMLButtonElement>(null)
-  useEffect(() => no.current?.focus(), [])
+  const list = useRef<HTMLPreElement>(null)
+  // A long command could hide its end below the edge. A yes is only for what has been on screen.
+  const [seen, setSeen] = useState(false)
+  const look = (): void => {
+    const b = list.current
+    if (!b || b.scrollTop + b.clientHeight >= b.scrollHeight - 4) setSeen(true)
+  }
+  useEffect(() => {
+    no.current?.focus()
+    look()
+  }, [])
   const yes = async (): Promise<void> => {
     set({ sheet: null })
     try {
       const i = await app.agree(path, w)
       set({ folders: { ...get().folders, [i.path]: i } })
-      await startAll(path, i)
+      // What was on screen, not what the file says by now.
+      if (run) await startAll(path, w)
     } catch (e) {
-      say(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : 'Nothing was started.')
+      say(inWords(e, 'Nothing was started.'))
     }
   }
   return (
     <form className="sheet" id="sheet" data-ask={path} onSubmit={(e) => (e.preventDefault(), void yes())}>
       <h2>{nameOf(path)} comes with settings</h2>
       <p>{w.start.length ? `They ask Letfly to run ${w.start.length === 1 ? 'this command' : `these ${w.start.length} commands`} when the folder is opened.` : 'They choose how new terminals in this folder start.'} If someone else made this folder, read {w.start.length ? 'them' : 'this'} first.</p>
-      {w.start.length > 0 && <pre className="cmds">{w.start.map((s) => plainlyShown(s.run)).join('\n')}</pre>}
+      {w.start.length > 0 && <pre className="cmds" ref={list} onScroll={look} tabIndex={0}>{w.start.map((s) => plainlyShown(s.run)).join('\n')}</pre>}
       {w.environment && <p>New terminals would use <b>{plainlyShown(w.environment)}</b>{w.settingsFile && <> with values from <b>{w.settingsFile}</b></>}.</p>}
       {!w.environment && w.settingsFile && <p>New terminals would get values from <b>{w.settingsFile}</b>.</p>}
-      <p>Your answer covers exactly this. If any of it changes, you are asked again.</p>
+      {w.settingsFile && <p>Values that would change which programs run, such as PATH, are left out.</p>}
+      <p>{!run && w.start.length > 0 && 'The commands run the next time the folder is added. '}Your answer covers exactly this. If any of it changes, you are asked again.</p>
       <div className="btns">
-        <button type="button" ref={no} className="btn" data-x onClick={() => set({ sheet: null })}>Not now</button>
-        <button className="btn hi" data-yes>{w.start.length ? 'Allow and run' : 'Allow'}</button>
+        <button type="button" className="btn left" data-change onClick={() => set({ sheet: { kind: 'folder', path } })}>Change them</button>
+        <button type="button" ref={no} className="btn" data-x onClick={() => (app.decline(path, w), set({ sheet: null }))}>Not now</button>
+        <button className="btn hi" data-yes disabled={!seen}>{!seen ? 'Scroll to the end first' : w.start.length && run ? 'Allow and run' : 'Allow'}</button>
       </div>
     </form>
   )
 }
 
 /** You typed something in a file and are closing it. */
-function Unsaved({ path }: { path: string }) {
+function Unsaved({ path, stay }: { path: string; stay?: boolean }) {
   const box = useRef<HTMLButtonElement>(null)
   useEffect(() => box.current?.focus(), [])
   return (
     <form className="sheet" id="sheet" onSubmit={(e) => {
       e.preventDefault()
       set({ sheet: null })
-      void save(path).then((ok) => ok && shut(path, true))
+      void saveThen(path, () => stay || shut(path, true))
     }}>
       <h2>Save your changes to {nameOf(path)}?</h2>
       <p>Without saving, what you typed is lost.</p>
       <div className="btns">
-        <button type="button" className="btn left" data-lose onClick={() => (set({ sheet: null }), shut(path, true))}>Do not save</button>
+        <button type="button" className="btn left" data-lose onClick={() => (set({ sheet: null }), stay ? stopEditing(path, true) : shut(path, true))}>Do not save</button>
         <button type="button" className="btn" data-x onClick={() => set({ sheet: null })}>Cancel</button>
         <button className="btn hi" ref={box}>Save</button>
       </div>
     </form>
   )
 }
+
+/** Quitting, with words that are not saved. */
+function Quit({ files }: { files: string[] }) {
+  const box = useRef<HTMLButtonElement>(null)
+  useEffect(() => box.current?.focus(), [])
+  // However this closes, unless something was chosen, the answer is not to quit.
+  useEffect(() => () => app.quitLater(), [])
+  return (
+    <form className="sheet" id="sheet" onSubmit={(e) => (e.preventDefault(), set({ sheet: null }), void saveAllAndQuit(files))}>
+      <h2>Save your changes before quitting?</h2>
+      <ul>{files.map((f) => <li key={f}>{nameOf(f)}</li>)}</ul>
+      <p>Without saving, what you typed is lost. Your terminals keep running either way.</p>
+      <div className="btns">
+        <button type="button" className="btn left" data-lose onClick={() => app.quitNow()}>Quit without saving</button>
+        <button type="button" className="btn" data-x onClick={() => set({ sheet: null })}>Cancel</button>
+        <button className="btn hi" ref={box}>Save and quit</button>
+      </div>
+    </form>
+  )
+}
+
+const inWords = (e: unknown, or: string): string => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : or)
 
 function SettingsSheet() {
   const s = use((x) => x.settings)
@@ -350,14 +389,15 @@ export function Sheet() {
   if (sheet.kind === 'new') body = <NewTerminal cwd={sheet.cwd} />
   else if (sheet.kind === 'settings') body = <SettingsSheet />
   else if (sheet.kind === 'folder') body = <FolderSettings path={sheet.path} />
-  else if (sheet.kind === 'ask') body = <AskFolder path={sheet.path} info={sheet.info} />
-  else if (sheet.kind === 'unsaved') body = <Unsaved path={sheet.path} />
+  else if (sheet.kind === 'ask') body = <AskFolder key={sheet.path} path={sheet.path} info={sheet.info} run={sheet.run} />
+  else if (sheet.kind === 'unsaved') body = <Unsaved path={sheet.path} stay={sheet.stay} />
+  else if (sheet.kind === 'quit') body = <Quit files={sheet.files} />
   else if (sheet.kind === 'close') {
     const t = terms[sheet.id]
     if (t)
       body = (
         <Confirm title={`Close ${nameOf(t.cwd)}?`} yes="Stop and Close" run={() => app.closeTerm(sheet.id)}
-          body={<p>{t.agent ? `Claude is ${t.agent.st === 'work' ? 'still working' : t.agent.st === 'ask' ? 'waiting for you' : 'open'} here, and closing the terminal ends the session. The conversation is kept, and claude --resume opens it again.` : `${t.running} is still running, and closing the terminal stops it.`}</p>} />
+          body={<p>{t.agent ? `Claude is ${t.agent.st === 'work' ? 'still working' : t.agent.st === 'ask' ? 'waiting for you' : 'open'} here, and closing the terminal ends the session${t.agent.behind ? ' and what it left running' : ''}. The conversation is kept, and claude --resume opens it again.` : `${t.running} is still running, and closing the terminal stops it.`}</p>} />
       )
   } else if (sheet.kind === 'approx')
     body = (

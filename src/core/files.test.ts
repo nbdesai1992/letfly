@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { closeTab, envLines, envValues, gitLetters, kindOf, looksBinary, readTable, whenChanged } from './files'
+import { closeTab, decode, envLines, envValues, gitLetters, kindOf, looksBinary, readTable, whenChanged } from './files'
 import { inline, markdown, safeHref, type Block, type Inline } from './markdown'
 
 describe('what kind of file it is', () => {
@@ -12,7 +12,25 @@ describe('what kind of file it is', () => {
   })
 })
 
+describe('letters in a file', () => {
+  const bytes = (...b: number[]): Uint8Array => new Uint8Array(b)
+  it('are read as UTF-8, with or without its mark at the start', () => {
+    expect(decode(new TextEncoder().encode('café\r\n'))).toEqual({ text: 'café\r\n', odd: false, bom: false })
+    expect(decode(bytes(0xef, 0xbb, 0xbf, 0x61))).toEqual({ text: 'a', odd: false, bom: true })
+    expect(decode(bytes())).toEqual({ text: '', odd: false, bom: false })
+  })
+  it('in an older encoding can be read, and are marked so nobody saves over them', () => {
+    expect(decode(bytes(0x63, 0x61, 0x66, 0xe9))).toEqual({ text: 'café', odd: true, bom: false })
+  })
+})
+
 describe('a settings file', () => {
+  it('hides values that were commented out, and anything in a comment that looks like a key', () => {
+    const lines = envLines('#STRIPE_KEY=sk_live_abc\n # export OLD=\'x y\'\n# TOKEN: abc123\n# note: ask Sam for these\n# was sk_live_51HqyXa9ZzQ before\n## About the database\n#EMPTY=')
+    expect(lines.map((l) => l.shown)).toEqual(['#STRIPE_KEY=', ' # export OLD=', '# TOKEN:', '# note: ask Sam for these', '# was •••••••• before', '## About the database', '#EMPTY='])
+    expect(lines[0]!.value).toBe('sk_live_abc')
+    expect(envValues('#A=1\n#B: 2\nC=3')).toEqual({ C: '3' })
+  })
   const text = `# the database\nDATABASE_URL=postgres://u:p@h/db\nexport TOKEN = 'a b'\nKEY="-----BEGIN\nsecond line\nend-----"\n\nlooks like nothing abc123\nPORT=4000 # local`
   it('never shows a value, on any line of it', () => {
     const lines = envLines(text)
@@ -107,5 +125,15 @@ describe('Markdown', () => {
     const t0 = performance.now()
     for (const s of ['*a '.repeat(20_000), '['.repeat(20_000), '`'.repeat(20_000) + 'x', '> '.repeat(5000) + 'x', '- '.repeat(5000), '**'.repeat(20_000), '<a '.repeat(20_000), '| '.repeat(5000) + '\n|-|\n']) markdown(s)
     expect(performance.now() - t0).toBeLessThan(4000)
+  })
+})
+
+describe('a very long file', () => {
+  it('is read in a moment, whatever is in it', () => {
+    const t = performance.now()
+    const deep = Array.from({ length: 30 }, (_, i) => `${'  '.repeat(i)}- x`).join('\n')
+    for (const text of [`- a\n${'\n'.repeat(100_000)}  b`, `- a\n${'\n'.repeat(100_000)}b`, '- a\n\n'.repeat(20_000), deep, '> '.repeat(5000), '['.repeat(20_000), '`'.repeat(20_000)]) markdown(text)
+    expect(performance.now() - t).toBeLessThan(1500)
+    expect(markdown('- a\n\n\n  b\n\nc')).toHaveLength(2)
   })
 })

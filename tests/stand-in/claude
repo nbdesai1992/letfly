@@ -10,6 +10,10 @@ while args:
     a = args.pop(0)
     if a == '--settings': hooks = 'tell' in open(args.pop(0)).read()
     elif a == '--resume': resume = args.pop(0)
+    elif a in ('--model', '--add-dir'):
+        while args and not args[0].startswith('-'):
+            args.pop(0)
+            if a == '--model': break
     elif not a.startswith('-'): message = a
 if os.environ.get('NO_HOOKS'): hooks = False
 sid = resume or str(uuid.uuid4())

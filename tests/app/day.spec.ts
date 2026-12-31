@@ -21,7 +21,7 @@ test('6 a day adds up, and a separate count of the same file agrees', async ({ a
   // A made-up but repeatable day with 12 terminals.
   let seed = 7
   const rand = (n: number): number => (seed = (seed * 1103515245 + 12345) % 2147483648) % n
-  const all: Entry[] = [{ at: at(0, 20), event: 'finished', terminal: 'n', folder: 'blog' }, { at: at(1), event: 'away' }, { at: at(7, 30), event: 'here' }, { at: at(12), event: 'away' }, { at: at(12, 45), event: 'here' }]
+  const all: Entry[] = [{ at: at(0, 20), event: 'finished', terminal: 'n', folder: 'blog' }, { at: at(1), event: 'away' }, { at: at(7, 30), event: 'here' }, { at: at(12), event: 'away' }, { at: at(12, 45), event: 'here' }, { at: at(13, 10), event: 'asleep' }, { at: at(13, 50), event: 'awake' }, { at: at(13, 45), event: 'away' }, { at: at(14, 5), event: 'here' }]
   for (let i = 0; i < 12; i++) {
     let t = at(8, rand(200))
     const who = { terminal: `t${i}`, folder: ['blog', 'storefront', 'importer'][i % 3]! }
@@ -85,7 +85,10 @@ test('6 today fills in as you work, and looking at a terminal works over the pag
   await page.locator('#sheet .hi').click()
   await page.waitForTimeout(150)
   await app.shell(app.dir('blog'))
-  expect(readFileSync(file(app, today), 'utf8')).toBe(text)
+  const after = readFileSync(file(app, today), 'utf8')
+  expect(after.startsWith(text)).toBe(true)
+  // What was still open is closed, so it does not go on counting.
+  expect(after.slice(text.length).trim().split('\n').map((l) => JSON.parse(l).event)).toEqual(['done'])
 })
 
 test('a damaged record, or none, is still a page', async ({ app }) => {

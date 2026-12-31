@@ -84,7 +84,7 @@ describe('after the Mac restarts', () => {
     const memo = join(rig.dir, 'screens', `${id}.json`)
     await until('it to be saved', () => existsSync(memo) && readFileSync(memo, 'utf8').includes(session), 20_000)
     const saved = JSON.parse(readFileSync(memo, 'utf8')) as { cwd: string; agent: { session: string; title: string } }
-    expect(saved).toEqual({ cwd: rig.home, agent: { session, title: 'Go' } })
+    expect(saved).toEqual({ cwd: rig.home, agent: { session, title: 'Go', cwd: rig.home } })
     const again = await rig.open({ cwd: saved.cwd, resume: saved.agent })
     await sleep(400)
     expect(rig.info(again)).toMatchObject({ running: null, agent: null, resume: saved.agent })
