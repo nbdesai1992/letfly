@@ -53,6 +53,7 @@ export class Rig {
   exits = new Map<string, number>()
   bells = 0
   news: string[] = []
+  touched = new Map<string, boolean>()
   silent = new Set<string>()
   screens = new Map<string, Terminal>()
   private n = 0
@@ -70,6 +71,7 @@ export class Rig {
     this.hosts.onMessage = (m: FromHost) => {
       if (m.t === 'exit') this.exits.set(m.id, m.code)
       if (m.t === 'bell') this.bells++
+      if (m.t === 'touched') for (const f of m.files) this.touched.set(f.path, f.made)
       if (m.t === 'news') this.news.push(`${m.id} ${m.news}`)
       if (m.t === 'snapshot') {
         const s = new Terminal({ cols: m.cols, rows: m.rows, scrollback: 10_000, allowProposedApi: true })

@@ -184,6 +184,11 @@ export class App {
     return expect(this.page.locator(`.row[data-id="${id}"]`)).toHaveAttribute('data-st', st)
   }
 
+  /** The same, when the list is not the panel that is open. */
+  async is2(id: string, st: string): Promise<void> {
+    await this.page.waitForFunction(([i, s]) => (window as any).lf.get().terms[i!]?.agent?.st === s, [id, st])
+  }
+
   /** Whether the window counts as being in front. In tests it never really is. */
   front(is: boolean): Promise<void> {
     return this.page.evaluate((f) => (window as any).lf.pretendFront(f), is)

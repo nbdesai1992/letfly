@@ -7,8 +7,8 @@ for __lf_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
 done
 unset __lf_f
 
-__lf_nonce="$LETFLY_NONCE" __lf_bin="$LETFLY_BIN" __lf_ready= __lf_ran= __lf_code=0
-unset LETFLY_NONCE LETFLY_SHELL
+__lf_nonce="$LETFLY_NONCE" __lf_bin="$LETFLY_BIN" __lf_env="$LETFLY_ENV" __lf_set="$LETFLY_ENV_SET" __lf_ready= __lf_ran= __lf_code=0
+unset LETFLY_NONCE LETFLY_SHELL LETFLY_ENV LETFLY_ENV_SET
 
 __lf_escape() {
   local s="${1//\\/\\\\}"
@@ -25,6 +25,15 @@ __lf_before() {
 }
 
 __lf_after() {
+  # The environment picked for this terminal, once your own startup files are done. After this it is yours to change.
+  if [ -n "$__lf_env" ]; then
+    local pair
+    while IFS= read -r pair; do [ -z "$pair" ] || export "$pair"; done <<< "$__lf_set"
+    PATH="$__lf_env:$PATH"
+    unset PYTHONHOME
+    __lf_env=
+    [ -z "$__lf_bin" ] || PATH="$__lf_bin:$PATH"
+  fi
   case ":$PATH:" in ":$__lf_bin:"*) ;; *) [ -z "$__lf_bin" ] || PATH="$__lf_bin:$PATH" ;; esac
   [ -z "$__lf_ran" ] || printf '\e]633;D;%s;%s\a' "$__lf_code" "$__lf_nonce"
   __lf_ran=

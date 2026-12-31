@@ -1,8 +1,12 @@
+import type { Letter } from './files'
 import type { Command } from './keys'
 import type { CommandRecord, TermInfo } from './protocol'
 import type { AppState } from './state'
 import type { Trace } from './session'
 import type { Entry } from './tree'
+import type { Workspace } from './workspace'
+import type { Doc } from '../main/docs'
+import type { FolderInfo } from '../main/folders'
 
 /** Everything the interface may ask of the app. Nothing else is reachable from it. */
 export interface Bridge {
@@ -10,7 +14,15 @@ export interface Bridge {
   save(patch: Partial<AppState>): void
 
   /** With `claude`, starts Claude Code with that first message, which may be empty. */
-  create(o: { id: string; cwd: string; claude?: string; task?: string }): Promise<TermInfo>
+  create(o: { id: string; cwd: string; claude?: string; run?: string; task?: string; env?: string; file?: string | null; from?: string | null }): Promise<TermInfo>
+  /** Starts a terminal again as `next`, in another environment. The old one is left for the caller to close. */
+  switchEnv(id: string, next: string, to: { env?: string; file?: string | null }): Promise<TermInfo>
+  /** For the record: someone moved this terminal. */
+  moved(id: string, event: 'sent_to_background' | 'put_on_desk'): void
+
+  folder(path: string): Promise<FolderInfo>
+  agree(folder: string, seen: Workspace): Promise<FolderInfo>
+  saveWorkspace(folder: string, w: Workspace): Promise<FolderInfo>
   attach(id: string, n: number): void
   detach(id: string): void
   /** With `raw`, each character is one byte. */
@@ -32,6 +44,14 @@ export interface Bridge {
   idle(): Promise<number>
   commands(id: string): Promise<CommandRecord[]>
   theme(c: { fg: string; bg: string; cursor: string }): void
+
+  readDoc(path: string): Promise<Doc | null>
+  /** Saves only if the file is still what `base` says it was. Null says it is gone. */
+  saveDoc(path: string, text: string, base: string | null): Promise<{ saved: true } | { saved: false; disk: string | null }>
+  letters(roots: string[]): Promise<{ files: Record<string, Letter>; plain: string[] }>
+
+  day(date: string): Promise<{ text: string; before: string; first: string } | null>
+  showRecord(date: string): void
 
   list(dir: string): Promise<Entry[]>
   watch(dirs: string[]): void
@@ -57,6 +77,8 @@ export type AppEvent =
   /** These need drawing again. With `restarted`, their programs ended and the shells are new. */
   | { t: 'again'; terms: TermInfo[]; restarted: boolean }
   | { t: 'files'; dir: string }
+  /** Files agents wrote that nobody has opened since. True for ones they made. */
+  | { t: 'touched'; files: Record<string, boolean> }
   | { t: 'command'; command: Command }
   /** Bring this terminal forward. Someone clicked its notification. */
   | { t: 'show'; id: string }

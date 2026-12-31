@@ -5,13 +5,18 @@ import { join } from 'node:path'
 import { BRAND } from '../brand'
 import type { AppEvent } from '../core/bridge'
 import type { Command } from '../core/keys'
-import { folderName } from '../core/names'
+import { folderName, rootOf } from '../core/names'
 import { Restarts } from '../core/steady'
 import { describe } from '../core/trouble'
 import { queue } from '../core/turns'
-import type { Resume, TermInfo, ToHost } from '../core/protocol'
-import { MIN_HEIGHT, MIN_WIDTH, readState, restartedLine, type AppState } from '../core/state'
+import type { CreateOptions, Resume, TermInfo, ToHost } from '../core/protocol'
+import { MIN_HEIGHT, MIN_WIDTH, readState, restartedLine, switchedLine, type AppState, type SavedTerm } from '../core/state'
+import { isInside } from '../core/envs'
+import { nextDate, dateOf } from '../core/day'
+import { agreement, readWorkspace, type Workspace } from '../core/workspace'
 import { list, make, openOutside, Watch } from './files'
+import { allow, declareScheme, letters, readDoc, saveDoc, serveFiles } from './docs'
+import { envFor, info, saveWorkspace, varsFrom, type FolderInfo } from './folders'
 import { Hosts, sourceOf } from './hosts'
 import { buildMenu } from './menu'
 import { Store } from './store'
@@ -20,6 +25,7 @@ import { readTrace } from './trace'
 const TEST = !!process.env.LETFLY_TEST
 if (process.env.LETFLY_DATA) app.setPath('userData', process.env.LETFLY_DATA)
 app.setName(BRAND.name)
+declareScheme()
 
 /**
  * A mistake of ours should never put up an error box, or stop you from quitting.
@@ -51,6 +57,9 @@ const tell = (e: AppEvent): void => {
 const opened: string[] = []
 if (TEST) Object.assign(globalThis, { letflyOpened: opened })
 
+/** Files agents wrote that nobody has opened since. True for ones they made. */
+const touched = new Map<string, boolean>()
+
 const watcher = new Watch((dir) => tell({ t: 'files', dir }))
 
 hosts.onData = (id, bytes) => {
@@ -65,6 +74,9 @@ hosts.onMessage = (m) => {
     forget([m.id])
     tell(m)
     count()
+  } else if (m.t === 'touched') {
+    for (const f of m.files) touched.set(f.path, f.made)
+    tell({ t: 'touched', files: Object.fromEntries(touched) })
   } else if (m.t === 'news') {
     if (m.news === 'ask') notify(m.id)
   } else if (m.t === 'snapshot' || m.t === 'bell') tell(m)
@@ -99,6 +111,7 @@ function notify(id: string): void {
 
 hosts.onJoin = (h) => {
   if (colors) h.send({ t: 'theme', ...colors })
+  h.send({ t: 'about', roots: store.state.roots, record: store.state.settings.record })
 }
 hosts.onBack = (terms) => tell({ t: 'again', terms, restarted: false })
 /** A host died. Its shells are gone, but their folders and last words are not. */
@@ -114,7 +127,7 @@ hosts.onLost = (ids) => {
   })
 }
 
-function remember(id: string, patch: { cwd?: string; shell?: string; task?: string }): void {
+function remember(id: string, patch: Partial<SavedTerm>): void {
   const old = store.state.terms[id] ?? { cwd: home, shell: '' }
   store.set({ terms: { ...store.state.terms, [id]: { ...old, ...patch } } })
 }
@@ -146,10 +159,23 @@ async function bringBack(only?: string[]): Promise<TermInfo[]> {
       const file = join(data, 'screens', `${id}.txt`)
       const old = existsSync(file) ? readFileSync(file, 'utf8') : ''
       const memo = readMemo(join(data, 'screens', `${id}.json`))
-      return hosts.create({ id, cwd: memo.cwd ?? t.cwd, resume: memo.agent, cols: 100, rows: 30, shell: store.state.settings.shell || undefined, restore: old + restartedLine(new Date()) }).catch(() => null)
+      const cwd = memo.cwd ?? t.cwd
+      return hosts.create({ id, cwd, resume: memo.agent, ...(await dressed(cwd, t.env, t.file)), cols: 100, rows: 30, shell: store.state.settings.shell || undefined, restore: old + restartedLine(new Date()) }).catch(() => null)
     })
   )
   return back.filter((t) => t !== null)
+}
+
+/** The open folder a path belongs to, or the path itself. That is whose environments and settings count. */
+const folderOf = (cwd: string): string => rootOf(cwd, store.state.roots) ?? cwd
+
+/** Environment and settings for a new shell, from names to the real thing. */
+async function dressed(cwd: string, env: string | undefined, file: string | null | undefined): Promise<Pick<CreateOptions, 'env' | 'settingsFile' | 'vars'>> {
+  const folder = folderOf(cwd)
+  return {
+    ...(env && env !== 'login' ? { env: await envFor(folder, home, env) } : {}),
+    ...(file ? { settingsFile: file, vars: await varsFrom(folder, file) } : {})
+  }
 }
 
 /** What the host noted about a terminal, which may be newer than what we knew. */
@@ -177,19 +203,97 @@ function forgetOldText(): void {
 ipcMain.handle('start', async () => {
   for (const t of hosts.terms) if (!store.state.terms[t.id]) remember(t.id, { cwd: t.cwd, shell: t.shell })
   const silent = hosts.waiting().filter((id) => store.state.terms[id])
-  const unheard = silent.map((id): TermInfo => ({ id, pid: 0, shell: store.state.terms[id]!.shell, cwd: store.state.terms[id]!.cwd, title: '', running: null, last: null, lastCode: null, cols: 100, rows: 30, createdAt: 0, alt: false, ready: false, agent: null, rang: null, resume: null }))
+  const unheard = silent.map((id): TermInfo => ({ id, pid: 0, shell: store.state.terms[id]!.shell, cwd: store.state.terms[id]!.cwd, title: '', running: null, last: null, lastCode: null, cols: 100, rows: 30, createdAt: 0, alt: false, ready: false, agent: null, rang: null, resume: null, env: null, settingsFile: null }))
   return { state: store.state, terms: [...hosts.terms, ...unheard], silent, home, shells: shells(), test: TEST }
 })
 ipcMain.on('save', (_e, patch: Partial<AppState>) => {
   // Read it the way a file would be read, so a mistake in the interface cannot be saved.
   const clean = readState({ ...store.state, ...patch })
-  store.set({ roots: clean.roots, open: clean.open, side: clean.side, desk: clean.desk, settings: clean.settings, terms: { ...clean.terms } })
+  store.set({ roots: clean.roots, open: clean.open, side: clean.side, desk: clean.desk, settings: clean.settings, tabs: clean.tabs, tab: clean.tab, terms: { ...clean.terms } })
   if (patch.settings) count()
+  if (patch.roots || patch.settings) hosts.each((h) => h.send({ t: 'about', roots: store.state.roots, record: store.state.settings.record }))
 })
-ipcMain.handle('create', async (_e, o: { id: string; cwd: string; claude?: string; task?: string }) => {
-  const info = await hosts.create({ id: o.id, cwd: o.cwd, claude: o.claude, cols: 100, rows: 30, shell: store.state.settings.shell || undefined })
-  remember(info.id, { cwd: info.cwd, shell: info.shell, ...(o.task ? { task: o.task } : {}) })
-  return info
+const looksAt = (folder: string): Promise<FolderInfo> => info(folder, home, store.state.agreed[folder])
+
+ipcMain.handle('create', async (_e, o: { id: string; cwd: string; claude?: string; run?: string; task?: string; env?: string; file?: string | null; from?: string | null }) => {
+  // Unless someone chose, a new terminal gets what its folder usually uses.
+  const f = o.env === undefined || o.file === undefined ? await looksAt(folderOf(o.cwd)) : null
+  const env = o.env ?? f!.usual.id
+  const file = o.file === undefined ? (f!.asks ? null : f!.workspace.settingsFile) : o.file
+  const made = await hosts.create({ id: o.id, cwd: o.cwd, claude: o.claude, launch: o.run, from: o.from, cols: 100, rows: 30, shell: store.state.settings.shell || undefined, ...(await dressed(o.cwd, env, file)) })
+  remember(made.id, { cwd: made.cwd, shell: made.shell, ...(o.task ? { task: o.task } : {}), ...(made.env ? { env: made.env.id } : {}), ...(made.settingsFile ? { file: made.settingsFile } : {}) })
+  return made
+})
+
+/** Start a terminal again in another environment, with its text above and its Claude conversation picked up. */
+ipcMain.handle('switch', async (_e, id: string, next: string, to: { env?: string; file?: string | null }) => {
+  const t = hosts.terms.find((x) => x.id === id)
+  const host = hosts.of(id)
+  if (!t || !host) throw new Error('That terminal is gone.')
+  if (t.agent ? ['work', 'ask'].includes(t.agent.st) : t.running) throw new Error('It is busy. You can change this when it comes back.')
+  const env = to.env ?? t.env?.id ?? 'login'
+  const file = to.file === undefined ? t.settingsFile : to.file
+  const how = await dressed(t.cwd, env, file)
+  const old = await host.words(id)
+  const a = t.agent
+  const same = shells().find((p) => p.endsWith(`/${t.shell}`)) ?? store.state.settings.shell
+  const made = await hosts.create({ id: next, cwd: t.cwd, cols: t.cols, rows: t.rows, shell: same || undefined, ...how, restore: old + switchedLine(how.env?.label ?? 'the login shell', file), ...(a && (a.asked || a.old) && !a.approx ? { carryOn: { session: a.session, title: a.title } } : a ? { claude: '' } : {}) })
+  const was = store.state.terms[id]
+  remember(next, { cwd: made.cwd, shell: made.shell, ...(was?.task ? { task: was.task } : {}), ...(made.env ? { env: made.env.id } : {}), ...(file ? { file } : {}) })
+  // Picking a folder's own programs once is a yes to using them there.
+  const folder = folderOf(t.cwd)
+  if (how.env && isInside(how.env) && !store.state.agreed[folder]?.env) agree(folder, { env: how.env.id })
+  return made
+})
+function agree(folder: string, what: { env?: string; start?: string }): void {
+  store.set({ agreed: { ...store.state.agreed, [folder]: { ...store.state.agreed[folder], ...what } } })
+}
+
+ipcMain.handle('folder', (_e, path: string) => looksAt(folderOf(path)))
+/** Someone saw the exact commands and said yes. It covers these and no others. */
+ipcMain.handle('agree', async (_e, folder: string, seen: Workspace) => {
+  const now = await looksAt(folder)
+  if (agreement(now.workspace) !== agreement(seen)) throw new Error('The folder’s settings changed while you were reading them. Have another look.')
+  const inside = now.envs.find((x) => x.label === now.workspace.environment)
+  agree(folder, { start: agreement(now.workspace), ...(inside ? { env: inside.id } : {}) })
+  return looksAt(folder)
+})
+ipcMain.handle('save-workspace', async (_e, folder: string, w: Workspace) => {
+  const plain = readWorkspace(JSON.stringify({ environment: w.environment, settings_file: w.settingsFile, open_with_folder: w.start }))
+  await saveWorkspace(folder, plain)
+  // You wrote it, so you have agreed to it.
+  const env = (await looksAt(folder)).envs.find((x) => x.label === plain.environment)
+  agree(folder, { start: agreement(plain), env: env?.id ?? 'login' })
+  return looksAt(folder)
+})
+
+ipcMain.handle('read-doc', async (_e, path: string) => {
+  const doc = await readDoc(path)
+  if (doc) {
+    await allow(path, ['html', 'markdown'].includes(doc.kind) ? folderOf(path) : null)
+    if (touched.delete(path)) {
+      hosts.each((h) => h.send({ t: 'looked', path }))
+      tell({ t: 'touched', files: Object.fromEntries(touched) })
+    }
+  }
+  return doc
+})
+ipcMain.handle('save-doc', (_e, path: string, text: string, base: string | null) => saveDoc(path, text, base))
+ipcMain.handle('letters', (_e, roots: string[]) => letters(roots))
+
+/** The record of one day, and of the week before it for whatever was still going on at midnight. */
+ipcMain.handle('day', (_e, date: string) => {
+  const dir = join(data, 'record')
+  const days = existsSync(dir) ? readdirSync(dir).filter((f) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(f)).map((f) => f.slice(0, 10)).sort() : []
+  const read = (d: string): string => (days.includes(d) ? readFileSync(join(dir, `${d}.jsonl`), 'utf8') : '')
+  if (!/^\d{4}-\d\d-\d\d$/.test(date)) return null
+  return { text: read(date), before: Array.from({ length: 7 }, (_, i) => read(nextDate(date, i - 7))).join(''), first: days[0] ?? dateOf(Date.now()) }
+})
+ipcMain.on('show-record', (_e, date: string) => {
+  const f = join(data, 'record', `${date}.jsonl`)
+  if (!/^\d{4}-\d\d-\d\d$/.test(date) || !existsSync(f)) return
+  if (TEST) opened.push(f)
+  else shell.showItemInFolder(f)
 })
 ipcMain.on('host', (_e, m: Extract<ToHost, { id: string }>) => hosts.of(m.id)?.send(m))
 ipcMain.on('restart', (_e, id: string) => hosts.restart(id))
@@ -275,7 +379,12 @@ function openWindow(): void {
     if (Date.now() - crashed > 5000) win?.reload()
     crashed = Date.now()
   })
-  // The interface never navigates anywhere and never opens windows of its own.
+  // The interface never navigates anywhere and never opens windows of its own. Neither does a page shown inside it.
+  win.webContents.on('will-frame-navigate', (e) => {
+    // Only the app decides what is shown. A link inside a page goes nowhere. The page's own policy lets it get
+    // this far, so that it can be stopped here and stay on screen. Anything that got past would find no network.
+    if (!e.isMainFrame && !(e.url.startsWith('lf://') && (!e.initiator || e.initiator === win?.webContents.mainFrame))) e.preventDefault()
+  })
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   const dev = process.env.ELECTRON_RENDERER_URL
@@ -327,6 +436,8 @@ void app.whenReady().then(async () => {
     if (!win) openWindow()
     tell({ t: 'command', command })
   }, () => void quitAll()))
+  serveFiles(app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL)
+  for (const [event, on] of [['lock-screen', true], ['unlock-screen', false]] as const) powerMonitor.on(event as 'lock-screen', () => hosts.each((h) => h.send({ t: 'locked', on })))
   await hosts.adopt()
   // A host that is running but silent may still hold these. Two shells for one terminal would be worse than waiting.
   if (!hosts.unsure) {

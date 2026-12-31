@@ -33,6 +33,7 @@ export function buildMenu(run: (c: Command) => void, quitAll: () => void): Menu 
         item('Send to Background', 'background'),
         item('Clear', 'clear'),
         line,
+        item('Save File', 'save'),
         item('Close', 'close')
       ]
     },

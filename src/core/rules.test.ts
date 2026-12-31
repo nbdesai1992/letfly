@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ago, cut, folderName, inside, rootOf, tilde, under, type Named } from './names'
 import { arrange, badName, baseName, iconFor, join, litFolder, parent, rowFor, wouldRun } from './tree'
 import { claudeLine, safePaste, shellArg, shellPath, shellPaths } from './paste'
-import { freshState, readState, restartedLine } from './state'
+import { freshState, readState, restartedLine, switchedLine } from './state'
 import { commandFor, SHORTCUTS, type Command, type Key } from './keys'
 
 const H = '/Users/me'
@@ -106,7 +106,12 @@ describe('saved state', () => {
     const s = readState({ roots: ['/a', 5, '/a', 'relative'], side: 'what', settings: { fontSize: 999, optionIsMeta: 'yes' }, window: { width: 3 }, desk: { cols: ['x', ['a', 2]], split: { x: 9 } }, terms: { a: { cwd: '/x' }, b: 7 } })
     expect(s.roots).toEqual(['/a'])
     expect(s.side).toBe('terms')
-    expect(s.settings).toEqual({ fontSize: 28, shell: '', optionIsMeta: true, notify: true, badge: true })
+    const t = readState({ tabs: ['/a', '/a', 3, 'x', '/b'], tab: '/b', agreed: { '/w': { env: 'venv:.venv', start: '[1]', x: 1 }, w: {}, '/z': 5 }, terms: { a: { cwd: '/x', env: 'node:v22', file: '.env', task: 4 } } })
+    expect([t.tabs, t.tab, t.agreed, t.terms.a]).toEqual([['/a', '/b'], '/b', { '/w': { env: 'venv:.venv', start: '[1]' }, '/z': {} }, { cwd: '/x', shell: '', env: 'node:v22', file: '.env' }])
+    expect(readState({ tabs: ['/a'], tab: '/gone' }).tab).toBe('/a')
+    expect(switchedLine('Node 22', '.env')).toContain('Started again in Node 22, with .env')
+    expect(switchedLine('Login shell', null)).not.toContain('with')
+    expect(s.settings).toEqual({ fontSize: 28, shell: '', optionIsMeta: true, notify: true, badge: true, record: true })
     expect(s.window.width).toBe(1100)
     expect(s.desk.cols).toEqual([['a']])
     expect(s.desk.split.x).toBe(0.8)

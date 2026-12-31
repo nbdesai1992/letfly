@@ -5,9 +5,12 @@ import type { CommandRecord } from '../core/protocol'
 import { markOf } from '../core/turns'
 import { openTerminal } from './Explorer'
 import { doing, Mark } from './Desk'
+import { FILE, plainlyShown, type Start, type Workspace } from '../core/workspace'
+import type { FolderInfo } from '../main/folders'
+import { openFile, save, shut } from './opened'
 import { Reminder } from './Summary'
 import { I } from './icons'
-import { addFolder, app, askClose, get, markUnread, nameOf, newTerminal, removeFolder, set, startMaking, toBackground, toDesk, use, type Menu as MenuState } from './store'
+import { addFolder, app, askClose, folderInfo, get, markUnread, nameOf, newTerminal, removeFolder, say, set, startAll, startMaking, switchEnv, toBackground, toDesk, use, type Menu as MenuState } from './store'
 import { parent } from '../core/tree'
 
 type Item = { m: string; label: string; icon?: React.ReactNode; run: () => void } | null
@@ -21,11 +24,14 @@ function itemsFor(on: MenuState['on']): Item[] {
       { m: 'nd', label: 'New Folder…', run: () => startMaking(true, on.path) },
       null,
       { m: 'add', label: 'Add Folder to Workspace…', run: () => void addFolder() },
+      { m: 'set', label: 'Folder Settings…', run: () => set({ sheet: { kind: 'folder', path: on.path } }) },
       ...(on.root ? [{ m: 'rm', label: 'Remove Folder from Workspace', run: () => removeFolder(on.path) }] : [])
     ]
   if (on.kind === 'file')
     return [
-      { m: 'open', label: 'Open', run: () => app.openOutside(on.path) },
+      { m: 'open', label: 'Open', run: () => void openFile(on.path) },
+      { m: 'beside', label: 'Open Beside Terminals', run: () => void openFile(on.path, { beside: true }) },
+      { m: 'outside', label: 'Open in Its Own App', run: () => app.openOutside(on.path) },
       null,
       { m: 'term', label: 'Open in Integrated Terminal', icon: I.term, run: () => openTerminal(parent(on.path)) }
     ]
@@ -42,6 +48,34 @@ function itemsFor(on: MenuState['on']): Item[] {
     ]
   }
   return [{ m: 'add', label: 'Add Folder to Workspace…', run: () => void addFolder() }]
+}
+
+/** The tools a terminal runs with. Picking another starts it again, with its text and its conversation. */
+function EnvMenu({ id, folder }: { id: string; folder: FolderInfo }) {
+  const t = use((s) => s.terms[id])
+  if (!t) return null
+  const busy = t.agent ? ['work', 'ask'].includes(t.agent.st) : !!t.running
+  const now = t.env?.id ?? 'login'
+  const pick = (to: { env?: string; file?: string | null }): void => {
+    set({ menu: null })
+    if ((to.env !== undefined && to.env !== now) || (to.file !== undefined && to.file !== t.settingsFile)) void switchEnv(id, to)
+  }
+  return (
+    <>
+      <h4>Environment for this terminal</h4>
+      {folder.envs.map((e) => <button key={e.id} role="menuitemradio" aria-checked={e.id === now} data-pe={e.label} disabled={busy} onClick={() => pick({ env: e.id })}>{e.label}</button>)}
+      {(folder.files.length > 0 || t.settingsFile) && (
+        <>
+          <h4>Settings file</h4>
+          {folder.files.map((f) => <button key={f} role="menuitemradio" aria-checked={f === t.settingsFile} data-pf={f} disabled={busy} onClick={() => pick({ file: f })}>{f}</button>)}
+          <button role="menuitemradio" aria-checked={!t.settingsFile} data-pf="None" disabled={busy} onClick={() => pick({ file: null })}>None</button>
+        </>
+      )}
+      <p>{busy ? 'It is busy. You can change this when it comes back.' : t.agent ? 'It starts again in the one you pick and keeps the conversation.' : 'The shell starts again in the one you pick.'}</p>
+      <hr />
+      <button data-m="set" onClick={() => set({ menu: null, sheet: { kind: 'folder', path: folder.path } })}>Settings for {nameOf(folder.path)}</button>
+    </>
+  )
 }
 
 export function Menu() {
@@ -65,7 +99,7 @@ export function Menu() {
   }, [menu])
   if (!menu) return null
   return (
-    <div className="menu ctx" id="menu" role="menu" ref={box}
+    <div className={menu.on.kind === 'env' ? 'menu envs' : 'menu ctx'} id="menu" role="menu" ref={box}
       onKeyDown={(e) => {
         const all = [...box.current!.querySelectorAll('button')]
         const i = all.indexOf(document.activeElement as HTMLButtonElement)
@@ -75,7 +109,7 @@ export function Menu() {
         else return
         e.preventDefault()
       }}>
-      {itemsFor(menu.on).map((it, i) => (it ? <button key={it.m} role="menuitem" data-m={it.m} onClick={() => (set({ menu: null }), it.run())}>{it.label}{it.icon}</button> : <hr key={i} />))}
+      {menu.on.kind === 'env' ? <EnvMenu id={menu.on.id} folder={menu.on.folder} /> : itemsFor(menu.on).map((it, i) => (it ? <button key={it.m} role="menuitem" data-m={it.m} onClick={() => (set({ menu: null }), it.run())}>{it.label}{it.icon}</button> : <hr key={i} />))}
     </div>
   )
 }
@@ -110,18 +144,42 @@ function NewTerminal({ cwd }: { cwd: string }) {
   const [folder, setFolder] = useState(cwd)
   const [claude, setClaude] = useState(true)
   const [message, setMessage] = useState('')
+  const [offers, setOffers] = useState<FolderInfo | null>(null)
+  // Null until you choose, which means whatever the folder usually uses.
+  const [env, setEnv] = useState<string | null>(null)
+  const [file, setFile] = useState<string | null>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => box.current?.focus(), [])
+  useEffect(() => {
+    let on = true
+    void folderInfo(folder).then((i) => on && setOffers(i))
+    return () => void (on = false)
+  }, [folder])
   return (
-    <form className="sheet" id="sheet" onSubmit={(e) => (e.preventDefault(), set({ sheet: null }), void newTerminal({ cwd: folder, claude, message }))}>
+    <form className="sheet" id="sheet" onSubmit={(e) => (e.preventDefault(), set({ sheet: null }), void newTerminal({ cwd: folder, claude, message, ...(env !== null ? { env } : {}), ...(file !== null ? { file: file === 'None' ? null : file } : {}) }))}>
       <h2>New terminal</h2>
       <label>Folder
-        <select id="nf" value={folder} onChange={(e) => setFolder(e.target.value)}>{folders.map((p) => <option key={p} value={p}>{tilde(p, home)}</option>)}</select>
+        <select id="nf" value={folder} onChange={(e) => {
+          // What was chosen belonged to the other folder.
+          setFolder(e.target.value)
+          setEnv(null)
+          setFile(null)
+        }}>{folders.map((p) => <option key={p} value={p}>{tilde(p, home)}</option>)}</select>
       </label>
       <fieldset>
         <label className="ck"><input type="radio" name="nk" value="c" checked={claude} onChange={() => setClaude(true)} />Claude Code</label>
         <label className="ck"><input type="radio" name="nk" value="s" checked={!claude} onChange={() => setClaude(false)} />Plain shell</label>
       </fieldset>
+      {offers && (offers.envs.length > 1 || offers.files.length > 0) && (
+        <div className="two2">
+          <label>Environment
+            <select id="ne" value={env ?? offers.usual.id} onChange={(e) => setEnv(e.target.value)}>{offers.envs.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
+          </label>
+          <label>Settings file
+            <select id="ns" value={file ?? (offers.asks ? 'None' : (offers.workspace.settingsFile ?? 'None'))} onChange={(e) => setFile(e.target.value)}>{[...offers.files, 'None'].map((x) => <option key={x}>{x}</option>)}</select>
+          </label>
+        </div>
+      )}
       {claude && (
         <label id="nml">First message, if you want one
           <textarea ref={box} id="nm" rows={3} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.metaKey && e.currentTarget.form?.requestSubmit()} />
@@ -130,6 +188,112 @@ function NewTerminal({ cwd }: { cwd: string }) {
       <div className="btns">
         <button type="button" className="btn" data-x onClick={() => set({ sheet: null })}>Cancel</button>
         <button className="btn hi">Start</button>
+      </div>
+    </form>
+  )
+}
+
+/** A folder's own settings, saved in the folder. */
+function FolderSettings({ path }: { path: string }) {
+  const home = use((s) => s.home)
+  const [info, setInfo] = useState<FolderInfo | null>(null)
+  const [w, setW] = useState<Workspace | null>(null)
+  const [own, setOwn] = useState('')
+  useEffect(() => {
+    void folderInfo(path).then((i) => (setInfo(i), setW({ ...i.workspace, environment: i.workspace.environment ?? i.usual.label })))
+  }, [path])
+  if (!info || !w) return null
+  const starts: Start[] = [...info.ideas, ...info.workspace.start.filter((s) => !info.ideas.some((x) => x.run === s.run)), ...w.start.filter((s) => ![...info.ideas, ...info.workspace.start].some((x) => x.run === s.run))]
+  const flip = (s: Start): void => setW({ ...w, start: w.start.some((x) => x.run === s.run) ? w.start.filter((x) => x.run !== s.run) : [...w.start, s] })
+  const send = async (): Promise<void> => {
+    try {
+      const i = await app.saveWorkspace(info.path, w)
+      set({ sheet: null, folders: { ...get().folders, [i.path]: i } })
+    } catch {
+      say('The settings could not be saved in this folder.')
+    }
+  }
+  return (
+    <form className="sheet" id="sheet" onSubmit={(e) => (e.preventDefault(), void send())}>
+      <h2>Settings for {nameOf(info.path)}</h2>
+      <div className="two2">
+        <label>Environment for new terminals
+          <select id="fe" value={w.environment ?? info.usual.label} onChange={(e) => setW({ ...w, environment: e.target.value })}>{[...new Set([...info.envs.map((x) => x.label), ...(w.environment ? [w.environment] : [])])].map((x) => <option key={x}>{x}</option>)}</select>
+        </label>
+        <label>Settings file
+          <select id="ff" value={w.settingsFile ?? 'None'} onChange={(e) => setW({ ...w, settingsFile: e.target.value === 'None' ? null : e.target.value })}>{[...new Set([...info.files, ...(w.settingsFile ? [w.settingsFile] : []), 'None'])].map((x) => <option key={x}>{x}</option>)}</select>
+        </label>
+      </div>
+      <fieldset>Open with this folder
+        {starts.map((s) => <label className="ck" key={s.run}><input type="checkbox" data-s={s.run} checked={w.start.some((x) => x.run === s.run)} onChange={() => flip(s)} />{s.name} <code>{plainlyShown(s.run)}</code></label>)}
+        <span className="ck">
+          <input type="text" id="fo" aria-label="Another command" placeholder="Another command" value={own} onChange={(e) => setOwn(e.target.value)} onKeyDown={(e) => {
+            if (e.key !== 'Enter') return
+            e.preventDefault()
+            if (!own.trim()) return
+            flip({ name: own.trim().slice(0, 40), run: own.trim() })
+            setOwn('')
+          }} />
+          <button type="button" className="btn" disabled={!own.trim()} onClick={() => (flip({ name: own.trim().slice(0, 40), run: own.trim() }), setOwn(''))}>Add</button>
+        </span>
+      </fieldset>
+      <p>Saved in {FILE}, so it travels with the folder. {tilde(info.path, home)}</p>
+      <div className="btns">
+        <button type="button" className="btn left" id="fj" onClick={() => (set({ sheet: null }), void openFile(`${info.path}/${FILE}`))}>Open the file</button>
+        <button type="button" className="btn" data-x onClick={() => set({ sheet: null })}>Cancel</button>
+        <button className="btn hi">Save</button>
+      </div>
+    </form>
+  )
+}
+
+/** Before anything from a folder's settings runs, or its own programs are used. The commands are shown exactly. */
+function AskFolder({ path, info }: { path: string; info: FolderInfo }) {
+  const w = info.workspace
+  const no = useRef<HTMLButtonElement>(null)
+  useEffect(() => no.current?.focus(), [])
+  const yes = async (): Promise<void> => {
+    set({ sheet: null })
+    try {
+      const i = await app.agree(path, w)
+      set({ folders: { ...get().folders, [i.path]: i } })
+      await startAll(path, i)
+    } catch (e) {
+      say(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : 'Nothing was started.')
+    }
+  }
+  return (
+    <form className="sheet" id="sheet" data-ask={path} onSubmit={(e) => (e.preventDefault(), void yes())}>
+      <h2>{nameOf(path)} comes with settings</h2>
+      <p>{w.start.length ? `They ask Letfly to run ${w.start.length === 1 ? 'this command' : `these ${w.start.length} commands`} when the folder is opened.` : 'They choose how new terminals in this folder start.'} If someone else made this folder, read {w.start.length ? 'them' : 'this'} first.</p>
+      {w.start.length > 0 && <pre className="cmds">{w.start.map((s) => plainlyShown(s.run)).join('\n')}</pre>}
+      {w.environment && <p>New terminals would use <b>{plainlyShown(w.environment)}</b>{w.settingsFile && <> with values from <b>{w.settingsFile}</b></>}.</p>}
+      {!w.environment && w.settingsFile && <p>New terminals would get values from <b>{w.settingsFile}</b>.</p>}
+      <p>Your answer covers exactly this. If any of it changes, you are asked again.</p>
+      <div className="btns">
+        <button type="button" ref={no} className="btn" data-x onClick={() => set({ sheet: null })}>Not now</button>
+        <button className="btn hi" data-yes>{w.start.length ? 'Allow and run' : 'Allow'}</button>
+      </div>
+    </form>
+  )
+}
+
+/** You typed something in a file and are closing it. */
+function Unsaved({ path }: { path: string }) {
+  const box = useRef<HTMLButtonElement>(null)
+  useEffect(() => box.current?.focus(), [])
+  return (
+    <form className="sheet" id="sheet" onSubmit={(e) => {
+      e.preventDefault()
+      set({ sheet: null })
+      void save(path).then((ok) => ok && shut(path, true))
+    }}>
+      <h2>Save your changes to {nameOf(path)}?</h2>
+      <p>Without saving, what you typed is lost.</p>
+      <div className="btns">
+        <button type="button" className="btn left" data-lose onClick={() => (set({ sheet: null }), shut(path, true))}>Do not save</button>
+        <button type="button" className="btn" data-x onClick={() => set({ sheet: null })}>Cancel</button>
+        <button className="btn hi" ref={box}>Save</button>
       </div>
     </form>
   )
@@ -155,6 +319,7 @@ function SettingsSheet() {
       </div>
       <label className="ck"><input type="checkbox" id="s-notify" checked={s.notify} onChange={(e) => change({ notify: e.target.checked })} /><span>Notify me when a terminal needs me<br /><small>Only while you are in another app.</small></span></label>
       <label className="ck"><input type="checkbox" id="s-badge" checked={s.badge} onChange={(e) => change({ badge: e.target.checked })} /><span>Count what is new on the Dock icon</span></label>
+      <label className="ck"><input type="checkbox" id="s-record" checked={s.record} onChange={(e) => change({ record: e.target.checked })} /><span>Keep the record behind the Day page<br /><small>Times and folder names, in a file on this Mac. Never what you type.</small></span></label>
       <label className="ck"><input type="checkbox" id="s-meta" checked={s.optionIsMeta} onChange={(e) => change({ optionIsMeta: e.target.checked })} /><span>Option works as Meta<br /><small>Turn this off to type accents and symbols with Option.</small></span></label>
       <div className="btns"><button className="btn hi">Done</button></div>
     </form>
@@ -184,6 +349,9 @@ export function Sheet() {
   let body: React.ReactNode = null
   if (sheet.kind === 'new') body = <NewTerminal cwd={sheet.cwd} />
   else if (sheet.kind === 'settings') body = <SettingsSheet />
+  else if (sheet.kind === 'folder') body = <FolderSettings path={sheet.path} />
+  else if (sheet.kind === 'ask') body = <AskFolder path={sheet.path} info={sheet.info} />
+  else if (sheet.kind === 'unsaved') body = <Unsaved path={sheet.path} />
   else if (sheet.kind === 'close') {
     const t = terms[sheet.id]
     if (t)

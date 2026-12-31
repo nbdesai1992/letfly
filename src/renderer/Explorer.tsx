@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { iconFor, join, litFolder, rowFor } from '../core/tree'
 import { status } from '../core/turns'
+import type { Letter } from '../core/files'
 import { doing, Mark } from './Desk'
+import { lettersSoon, openFile, useLetters } from './opened'
 import { FILE, I } from './icons'
-import { addFolder, app, finishMaking, get, inOrder, look, nameOf, newTerminal, set, startMaking, toggle, use } from './store'
+import { addFolder, finishMaking, get, inOrder, look, nameOf, newTerminal, set, startMaking, toggle, use } from './store'
 import { baseName } from '../core/tree'
 
 const level = (l: number) => ({ '--l': l }) as React.CSSProperties
@@ -91,20 +93,32 @@ function Folder({ path, name, l }: { path: string; name: string; l: number }) {
   )
 }
 
+const MEANS: Record<Letter, string> = { M: 'Changed', U: 'New', A: 'New', D: 'Deleted', R: 'Renamed', C: 'In conflict' }
+/** git's letters where there is git. Elsewhere, what an agent wrote that you have not opened. */
+function useLetter(path: string): Letter | undefined {
+  const l = useLetters()
+  const isNew = use((s) => s.touched[path])
+  return l.files[path] ?? (isNew !== undefined && l.plain.some((r) => path.startsWith(`${r}/`)) ? (isNew ? 'U' : 'M') : undefined)
+}
+
 function File({ path, name, l }: { path: string; name: string; l: number }) {
-  const on = use((s) => s.sel?.path === path)
+  const letter = useLetter(path)
+  const on = use((s) => s.sel?.path === path || (s.view === 'files' && s.tab === path))
   const aim = use((s) => s.menu?.on.kind === 'file' && s.menu.on.path === path)
   return (
     <button className={`f${on ? ' on' : ''}${aim ? ' aim' : ''}`} data-file={path} style={level(l)} title={path}
-      onClick={() => (set({ sel: { path, dir: false } }), app.openOutside(path))}>
+      onClick={() => void openFile(path)}>
       <i className="tw">{FILE[iconFor(name)]}</i>
       <span>{name}</span>
+      {letter && <em className={`g${letter}`} title={MEANS[letter]}>{letter}</em>}
     </button>
   )
 }
 
 export function Explorer() {
   const roots = use((s) => s.roots)
+  const touched = use((s) => s.touched)
+  useEffect(() => lettersSoon(10), [roots, touched])
   return (
     <div className="ex" id="ex">
       <div className="sh">

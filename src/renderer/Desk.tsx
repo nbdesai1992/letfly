@@ -1,11 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isFull } from '../core/desk'
-import { cut, inside, tilde, under } from '../core/names'
+import { cut, inside, rootOf, tilde, under } from '../core/names'
 import { brief, clock, markOf, type Mark as Kind } from '../core/turns'
 import { I } from './icons'
+import { Day } from './Day'
+import { Files } from './Files'
 import { Summary } from './Summary'
 import { Trace } from './Trace'
-import { get, nameOf, newTerminal, hereOr, set, split, swapIn, app, markUnread, toBackground, toDesk, toggleTrace, use, type State, type Term } from './store'
+import { folderInfo, get, nameOf, newTerminal, hereOr, set, split, swapIn, app, markUnread, toBackground, toDesk, toggleTrace, use, type State, type Term } from './store'
 import { views } from './views'
 
 export const Mark = ({ t }: { t: Term }) => <i className={`m ${markOf(t)}`} data-mark={t.id} />
@@ -80,6 +82,22 @@ function Find({ id }: { id: string }) {
   )
 }
 
+/** Which tools this terminal has, when its folder has more than one set. Click to change. */
+function EnvChip({ t }: { t: Term }) {
+  const folder = use((s) => s.folders[rootOf(t.cwd, s.roots) ?? t.cwd])
+  if (!t.env && !t.settingsFile && (!folder || (folder.envs.length < 2 && !folder.files.length))) return null
+  const label = t.env?.label ?? 'Login shell'
+  return (
+    <button className="chip" data-env={t.id} title={`Environment: ${label}${t.settingsFile ? `, with ${t.settingsFile}` : ''}`}
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect()
+        void folderInfo(t.cwd).then((i) => set({ menu: { x: r.left, y: r.bottom + 3, on: { kind: 'env', id: t.id, folder: i } } }))
+      }}>
+      {label.split(' (')[0]}
+    </button>
+  )
+}
+
 function Pane({ id, over, grow }: { id: string; over?: boolean; grow: number }) {
   const t = use((s) => s.terms[id])
   const focused = use((s) => (s.desk.peek ?? s.desk.focus) === id)
@@ -104,7 +122,7 @@ function Pane({ id, over, grow }: { id: string; over?: boolean; grow: number }) 
         <Mark t={t} />
         <div className="t">
           <b title={tilde(t.cwd, home)}>{nameOf(t.cwd)}{root && <i> in {root}</i>} <Tag t={t} /></b>
-          <small><span className="tk" title={t.agent?.asked ? `You asked at ${clock(t.agent.askedAt!)}. ${cut(t.agent.asked, 300)}` : what}>{what}</span><span className="stt">{brief(t, now)}</span></small>
+          <small><span className="tk" title={t.agent?.asked ? `You asked at ${clock(t.agent.askedAt!)}. ${cut(t.agent.asked, 300)}` : what}>{what}</span><span className="stt">{brief(t, now)}</span><EnvChip t={t} /></small>
         </div>
         <div className="acts">
           {t.agent?.st === 'read' && (
@@ -157,13 +175,22 @@ export function Stage() {
   const any = use((s) => Object.keys(s.terms).length > 0)
   // Typing goes to whichever terminal is in front.
   const front = d.peek ?? d.focus
-  const quiet = use((s) => !!s.sheet || !!s.making || !!s.find)
+  const quiet = use((s) => !!s.sheet || !!s.making || !!s.find || (s.view !== 'term' && !s.desk.peek))
   useEffect(() => {
     if (front && !quiet) views.get(front)?.focus()
   }, [front, quiet, d.cols])
+  // What each terminal's folder offers, for the label in its header.
+  const where = use((s) => Object.values(s.terms).map((t) => rootOf(t.cwd, s.roots) ?? t.cwd).toSorted().join('\n'))
+  useEffect(() => {
+    for (const p of new Set(where.split('\n'))) if (p && !get().folders[p]) void folderInfo(p).catch(() => {})
+  }, [where])
+  const view = use((s) => s.view)
+  const beside = use((s) => s.beside)
+  const terms = view === 'term' || (view === 'files' && beside)
   return (
-    <section className="mid" id="mid">
-      <div className="stage" id="stage" aria-label="Desk">
+    <section className={`mid${view === 'files' && beside ? ' beside' : ''}`} id="mid">
+      {view === 'day' && <Day />}
+      {terms && <div className="stage" id="stage" aria-label="Desk">
         {d.cols.length === 0 && (
           <div className="empty">
             {any ? 'The desk is clear. Drag a terminal here, or start a new one.' : 'Start a terminal, or add a folder in the Explorer and open one there.'}
@@ -184,7 +211,8 @@ export function Stage() {
             </div>
           </Fragment>
         ))}
-      </div>
+      </div>}
+      {view === 'files' && <Files />}
       {d.peek && (
         <div className="peek" id="peek" onPointerDown={(e) => e.target === e.currentTarget && set({ desk: { ...d, peek: null } })}>
           <Pane id={d.peek} over grow={1} />

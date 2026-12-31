@@ -1,5 +1,5 @@
 import * as D from '../core/desk'
-import { get, look, set, swapIn, toBackground, toDesk, type Drag } from './store'
+import { get, look, set, showsTerms, swapIn, toBackground, toDesk, type Drag } from './store'
 
 /** Picking up a terminal and putting it down, and pulling the dividers. */
 let held: { id: string; x: number; y: number; row: boolean } | null = null
@@ -71,6 +71,7 @@ export function startDragging(): void {
       if (Math.hypot(e.clientX - held.x, e.clientY - held.y) < 5) return
       document.body.classList.add('dragging')
       if (get().desk.peek) set({ desk: { ...get().desk, peek: null } })
+      if (!showsTerms(get())) set({ view: 'term' })
     }
     const { clientX: x, clientY: y } = e
     cancelAnimationFrame(raf)

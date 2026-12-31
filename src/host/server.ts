@@ -5,11 +5,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { PROTOCOL, FrameReader, frameData, frameJson, type CreateOptions, type FromHost, type ToHost } from '../core/protocol'
+import { PROTOCOL, FrameReader, frameData, frameJson, type CreateOptions, type FromHost, type ToHost, type Touched } from '../core/protocol'
 import { BEAT } from '../core/steady'
 import { hangUp } from './client'
 import { Feeder } from './feeder'
-import { HostTerm, type Colors } from './term'
+import { Recorder } from './record'
+import { HostTerm, SCROLLBACK, type Colors } from './term'
 import { baseEnv, loginShell, shellStart } from './env'
 
 export interface HostConfig {
@@ -55,6 +56,11 @@ export function writeWhole(path: string, data: string): void {
   renameSync(tmp, path)
 }
 
+/** Values from a settings file, without names that would change how the shell itself starts. */
+function cleanVars(vars: Record<string, string> = {}): Record<string, string> {
+  return Object.fromEntries(Object.entries(vars).filter(([k, v]) => /^[A-Za-z_]\w*$/.test(k) && typeof v === 'string' && !/^(LETFLY_|ELECTRON_|DYLD_|LD_)|^(PATH|HOME|SHELL|TERM|ZDOTDIR|BASH_ENV|ENV|PROMPT_COMMAND|IFS|USER|LOGNAME)$/.test(k)))
+}
+
 interface Client {
   sock: Socket
   ok: boolean
@@ -75,6 +81,10 @@ export class HostServer {
   private saver: NodeJS.Timeout
   private heart: NodeJS.Timeout
   private record: HostRecord | null = null
+  private diary: Recorder
+  /** Files agents wrote that nobody has opened yet. */
+  private touched = new Map<string, Touched>()
+  private checkedLock = 0
   private recordPath: string
   private savedDir: string
 
@@ -88,7 +98,15 @@ export class HostServer {
     this.events = createHttp((req, res) => this.hear(req, res))
     this.saver = setInterval(() => this.saveScreens(), SAVE_EVERY)
     this.saver.unref()
-    this.heart = setInterval(() => this.tell({ t: 'beat' }), BEAT)
+    this.diary = new Recorder(cfg.dataDir, process.env.HOME || homedir())
+    this.heart = setInterval(() => {
+      this.tell({ t: 'beat' })
+      this.diary.beat()
+      // The app tells us about the lock screen while it is open. Otherwise look now and then, if it matters.
+      if (this.clients.size || Date.now() - this.checkedLock < 60_000 || ![...this.terms.values()].some((t) => t.info.agent)) return
+      this.checkedLock = Date.now()
+      this.diary.checkLock()
+    }, BEAT)
     this.heart.unref()
   }
 
@@ -203,7 +221,7 @@ export class HostServer {
         return
       }
       c.ok = true
-      this.send(c, { t: 'hello', v: PROTOCOL, version: this.cfg.version, terms: [...this.terms.values()].map((t) => t.info), beats: true })
+      this.send(c, { t: 'hello', v: PROTOCOL, version: this.cfg.version, terms: [...this.terms.values()].map((t) => t.info), beats: true, touched: [...this.touched.values()] })
       return
     }
     const term = 'id' in m ? this.terms.get(m.id) : undefined
@@ -254,6 +272,21 @@ export class HostServer {
       case 'commands':
         this.send(c, { t: 'commands', re: m.rq, list: term?.commands ?? [] })
         break
+      case 'words':
+        this.send(c, { t: 'words', re: m.rq, text: term?.words(SCROLLBACK) ?? '' })
+        break
+      case 'about':
+        this.diary.about(m.roots, m.record)
+        break
+      case 'note':
+        if (term) this.diary.write(m.event, { id: m.id, cwd: term.info.cwd })
+        break
+      case 'locked':
+        this.diary.lock(m.on)
+        break
+      case 'looked':
+        this.touched.delete(m.path)
+        break
       case 'retire':
         this.retiring = true
         this.maybeLeave()
@@ -270,7 +303,8 @@ export class HostServer {
     const nonce = randomBytes(12).toString('hex')
     const key = randomBytes(12).toString('hex')
     const s = shellStart(shell, this.cfg.shellDir, nonce, this.cfg.binDir, process.env)
-    const env = { ...baseEnv(process.env, this.cfg.version), SHELL: shell, LETFLY_TERM: opts.id, LETFLY_EVENTS: this.eventsPath, LETFLY_KEY: key, LETFLY_CLAUDE: this.cfg.claudeDir, ...s.env }
+    const picked: Record<string, string> = opts.env?.bin ? { LETFLY_ENV: opts.env.bin, LETFLY_ENV_SET: Object.entries(opts.env.set).map(([k, v]) => `${k}=${v}`).join('\n') } : {}
+    const env = { ...baseEnv(process.env, this.cfg.version), ...cleanVars(opts.vars), ...picked, SHELL: shell, LETFLY_TERM: opts.id, LETFLY_EVENTS: this.eventsPath, LETFLY_KEY: key, LETFLY_CLAUDE: this.cfg.claudeDir, ...s.env }
     const t = new HostTerm({ ...opts, cwd }, { shell, args: s.args, env, nonce, key, marks: s.marks }, this.feeder, {
       data: (x, bytes) => {
         const f = frameData(x.info.id, bytes)
@@ -279,18 +313,29 @@ export class HostServer {
       info: (x, patch) => this.tell({ t: 'info', id: x.info.id, patch }),
       bell: (x) => this.tell({ t: 'bell', id: x.info.id }),
       news: (x, news) => this.tell({ t: 'news', id: x.info.id, news }),
+      happened: (x, event) => this.diary.write(event, x.info),
+      touched: (_x, file) => {
+        // The newest last, and never more than a few hundred.
+        const made = file.made || !!this.touched.get(file.path)?.made
+        this.touched.delete(file.path)
+        this.touched.set(file.path, { path: file.path, made })
+        if (this.touched.size > 500) this.touched.delete(this.touched.keys().next().value!)
+        this.tell({ t: 'touched', files: [{ path: file.path, made }] })
+      },
       exit: (x, code) => {
         this.terms.delete(x.info.id)
         this.writeRecord()
         for (const c of this.clients) c.watching.delete(x.info.id)
         if (this.saved.delete(x.info.id)) for (const kind of ['txt', 'json']) rmSync(join(this.savedDir, `${x.info.id}.${kind}`), { force: true })
         this.memos.delete(x.info.id)
+        if (x.info.agent && x.info.agent.st !== 'ready') this.diary.write('closed', x.info)
         this.tell({ t: 'exit', id: x.info.id, code })
         x.dispose()
         this.maybeLeave()
       }
     }, () => this.colors)
     this.terms.set(opts.id, t)
+    this.diary.write('started', t.info, opts.from)
     this.writeRecord()
     this.maybeLeave()
     return t

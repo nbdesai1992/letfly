@@ -8,7 +8,7 @@ import { deskIds, look, onDesk as isOnDesk, visibleIds } from '../core/desk'
 import { safePaste, shellPaths } from '../core/paste'
 import { markOf } from '../core/turns'
 import { pressed } from './eyes'
-import { app, get, onDesk, set, subscribe } from './store'
+import { app, get, onDesk, set, showsTerms, subscribe } from './store'
 
 export const theme: ITheme = {
   background: '#161614', foreground: '#dcd9d1', cursor: '#e6e2d8', cursorAccent: '#161614', selectionBackground: '#4a4a44', selectionInactiveBackground: '#383833',
@@ -268,7 +268,8 @@ export const views = new Map<string, View>()
 export function syncViews(): void {
   const s = get()
   if (!s.ready) return
-  const want = new Set(visibleIds(s.desk).filter((id) => s.terms[id]))
+  // On the Day page, or with a file filling the window, only one opened over it is drawn.
+  const want = new Set((showsTerms(s) ? visibleIds(s.desk) : s.desk.peek ? [s.desk.peek] : []).filter((id) => s.terms[id]))
   for (const [id, v] of views)
     if (!want.has(id)) {
       v.dispose()

@@ -7,7 +7,8 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { isClaudeTitle, Sessions, type Agent, type ClaudeEvent, type News } from '../core/agent'
 import { cut } from '../core/names'
 import { fitNote } from '../core/note'
-import type { CommandRecord, CreateOptions, TermInfo } from '../core/protocol'
+import type { Happening } from '../core/day'
+import type { CommandRecord, CreateOptions, Resume, TermInfo, Touched } from '../core/protocol'
 import { claudeLine } from '../core/paste'
 import { parse133, parse633, parse7, type Mark } from '../core/shellmarks'
 import { processCwd } from '../mac/cwd'
@@ -26,6 +27,9 @@ const LAST_WORDS_MAX = 5000
 const EXTRA_MODES = [25, 1005, 1006, 1007, 1015, 1016]
 const HERE = hostname()
 
+/** Session names go into a command, so they are only ever this. */
+const SESSION = /^[0-9a-f-]{36}$/i
+
 export interface Colors {
   fg: string
   bg: string
@@ -37,6 +41,8 @@ export interface TermEvents {
   info(t: HostTerm, patch: Partial<TermInfo>): void
   bell(t: HostTerm): void
   news(t: HostTerm, news: 'back' | 'ask'): void
+  happened(t: HostTerm, event: Happening): void
+  touched(t: HostTerm, file: Touched): void
   exit(t: HostTerm, code: number): void
 }
 
@@ -91,7 +97,8 @@ export class HostTerm implements Feedable {
     const { cols, rows } = opts
     this.nonce = start.nonce
     this.key = start.key
-    this.launch = opts.claude === undefined ? opts.launch : claudeLine(opts.claude, basename(start.shell))
+    if (opts.carryOn && SESSION.test(opts.carryOn.session)) this.launch = `claude --resume ${opts.carryOn.session}`
+    else this.launch = opts.claude === undefined ? opts.launch : claudeLine(opts.claude, basename(start.shell))
     this.screen = new Terminal({ cols, rows, scrollback: SCROLLBACK, allowProposedApi: true })
     this.screen.loadAddon(this.serializer as never)
     // Both sides must agree on how wide an emoji is, or lines drift apart.
@@ -124,7 +131,9 @@ export class HostTerm implements Feedable {
       ready: !start.marks,
       agent: null,
       rang: null,
-      resume: opts.resume ?? null
+      resume: opts.resume ?? null,
+      env: opts.env?.bin ? { id: opts.env.id, label: opts.env.label } : null,
+      settingsFile: opts.settingsFile ?? null
     }
     this.proc.onData((d) => this.take(d as unknown as Buffer))
     this.proc.onExit(({ exitCode }) => {
@@ -332,7 +341,7 @@ export class HostTerm implements Feedable {
     this.launch = undefined
     if (cmd === undefined) return
     // A first message given in the form is as good as typed.
-    this.tracker.typed('\r', Date.now())
+    if (!cmd.startsWith('claude --resume ')) this.tracker.typed('\r', Date.now())
     this.reply(cmd + '\r')
   }
 
@@ -343,6 +352,7 @@ export class HostTerm implements Feedable {
     const news = this.tracker.event(e, Date.now())
     this.followFile()
     const name = e.hook_event_name
+    if (name === 'PostToolUse') this.touch(e)
     // The words of the session before are not this one's.
     if (name === 'SessionStart' && e.source !== 'compact') this.closing_words = undefined
     this.closing_words = name === 'Stop' && typeof e.last_assistant_message === 'string' ? e.last_assistant_message : name === 'UserPromptSubmit' ? undefined : this.closing_words
@@ -351,6 +361,15 @@ export class HostTerm implements Feedable {
     // Its file can lag behind its events, so look now and again shortly.
     this.noteSoon(name === 'PostToolUse' ? 1500 : 60)
     if (name === 'Stop' || name === 'UserPromptSubmit') setTimeout(() => this.noteSoon(0), 1200).unref()
+  }
+
+  /** An agent changed a file. Folders without git have no other way to show that. */
+  private touch(e: ClaudeEvent): void {
+    if (!['Edit', 'MultiEdit', 'Write', 'NotebookEdit'].includes(String(e.tool_name))) return
+    const input = (e.tool_input ?? {}) as Record<string, unknown>
+    const path = input.file_path ?? input.notebook_path
+    const result = (e.tool_response ?? {}) as Record<string, unknown>
+    if (typeof path === 'string' && path.startsWith('/')) this.on.touched(this, { path, made: result.type === 'create' })
   }
 
   /** Read the file of whichever session is on show. */
@@ -375,7 +394,7 @@ export class HostTerm implements Feedable {
   /** Types the command that picks an old session up again. Only at an empty prompt, and only on request. */
   resume(): void {
     const r = this.info.resume
-    if (!r || this.info.running || !/^[0-9a-f-]{36}$/i.test(r.session)) return
+    if (!r || this.info.running || !SESSION.test(r.session)) return
     this.set({ resume: null })
     // Anything half typed is taken away first, or it would become part of the command.
     this.reply(`\x05\x15claude --resume ${r.session}\r`)
@@ -383,8 +402,24 @@ export class HostTerm implements Feedable {
 
   private report(news: News): void {
     this.followFile()
+    const was = this.info?.agent ?? null
     this.set({ agent: this.tracker.agent, rang: this.tracker.rang })
+    this.tellRecord(was, this.tracker.agent)
     if (news) this.on.news(this, news)
+  }
+
+  /** Every change of state is one line in the record. */
+  private tellRecord(was: Agent | null, now: Agent | null): void {
+    if (was && !now) return void (was.st === 'ready' || this.on.happened(this, 'done'))
+    if (!now || (was?.st === now.st && was.askedAt === now.askedAt && was.session === now.session)) return
+    if (now.st === 'work') {
+      if (now.askedAt !== null && now.askedAt !== was?.askedAt) this.on.happened(this, 'asked')
+      else if (was?.st !== 'work') this.on.happened(this, 'answered')
+    } else if (was?.st === now.st) return
+    else if (now.st === 'back') this.on.happened(this, 'finished')
+    else if (now.st === 'ask') this.on.happened(this, 'needs_you')
+    else if (now.st === 'read') this.on.happened(this, 'read')
+    else if (now.st === 'done' || (now.st === 'ready' && was && was.st !== 'ready')) this.on.happened(this, 'done')
   }
 
   private noteSoon(ms: number): void {
@@ -414,7 +449,7 @@ export class HostTerm implements Feedable {
   }
 
   /** What is worth knowing after the Mac restarts. */
-  memo(): { cwd: string; agent: Pick<Agent, 'session' | 'title'> | null } {
+  memo(): { cwd: string; agent: Resume | null } {
     const a = this.tracker.agent
     // A session nobody asked anything in has nothing to go back to.
     return { cwd: this.info.cwd, agent: a && (a.asked || a.old) && !a.approx ? { session: a.session, title: a.title } : this.info.resume }

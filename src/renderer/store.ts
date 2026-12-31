@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { AppEvent, Bridge } from '../core/bridge'
+import type { FolderInfo } from '../main/folders'
 import * as D from '../core/desk'
 import type { Command } from '../core/keys'
 import { cut } from '../core/names'
@@ -28,12 +29,16 @@ export type Sheet =
   | { kind: 'close'; id: string }
   | { kind: 'restart'; id: string }
   | { kind: 'approx' }
+  | { kind: 'folder'; path: string }
+  /** The folder's settings want to run something, or use programs of its own. */
+  | { kind: 'ask'; path: string; info: FolderInfo }
+  | { kind: 'unsaved'; path: string }
   | { kind: 'tidy'; ids: string[] }
 
 export interface Menu {
   x: number
   y: number
-  on: { kind: 'folder'; path: string; root: boolean } | { kind: 'file'; path: string } | { kind: 'term'; id: string } | { kind: 'empty' }
+  on: { kind: 'folder'; path: string; root: boolean } | { kind: 'file'; path: string } | { kind: 'term'; id: string } | { kind: 'env'; id: string; folder: FolderInfo } | { kind: 'empty' }
 }
 
 export interface Drag {
@@ -50,6 +55,15 @@ export interface State {
   roots: string[]
   open: string[]
   side: 'terms' | 'ex' | null
+  /** What the middle shows. The app always opens on the terminals. */
+  view: 'term' | 'files' | 'day'
+  /** Files and terminals side by side. */
+  beside: boolean
+  tabs: string[]
+  tab: string | null
+  /** What folders offer, by path, looked up when needed. */
+  folders: Record<string, FolderInfo>
+  touched: Record<string, boolean>
   desk: D.Desk
   terms: Record<string, Term>
   /** Terminals whose host is not answering, each with everything else that shares it. */
@@ -81,7 +95,7 @@ export interface State {
 
 const f = freshState()
 let state: State = {
-  ready: false, home: '', shells: [], roots: f.roots, open: f.open, side: f.side, desk: f.desk, terms: {}, silent: {}, settings: f.settings, entries: {},
+  ready: false, home: '', shells: [], roots: f.roots, open: f.open, side: f.side, view: 'term', beside: false, tabs: [], tab: null, folders: {}, touched: {}, desk: f.desk, terms: {}, silent: {}, settings: f.settings, entries: {},
   sel: null, making: null, flash: null, pick: null, menu: null, sheet: null, drag: null, find: null, fold: [], traced: [], held: null, over: null, full: false, note: null, now: Date.now()
 }
 const subs = new Set<() => void>()
@@ -92,9 +106,9 @@ export function set(patch: Partial<State>): void {
   const was = state
   state = { ...state, ...patch }
   const saved: Record<string, unknown> = {}
-  for (const k of ['roots', 'open', 'side', 'desk', 'settings'] as const) if (was[k] !== state[k]) saved[k] = state[k]
+  for (const k of ['roots', 'open', 'side', 'desk', 'settings', 'tabs', 'tab'] as const) if (was[k] !== state[k]) saved[k] = state[k]
   if (state.ready && Object.keys(saved).length) app.save(saved)
-  if (was.desk !== state.desk || was.ready !== state.ready) for (const fn of deskSubs) fn()
+  if (was.desk !== state.desk || was.ready !== state.ready || was.view !== state.view || was.beside !== state.beside) for (const fn of deskSubs) fn()
   for (const fn of subs) fn()
 }
 
@@ -142,13 +156,19 @@ function fly(from: DOMRect | null, to: () => DOMRect | null): void {
 let serial = 0
 const newId = (): string => `t${Date.now().toString(36)}${(serial++).toString(36)}`
 
+/** The terminals are on screen, alone or beside a file. */
+export const showsTerms = (s: State): boolean => s.view === 'term' || (s.view === 'files' && s.beside)
+
 export function look(id: string): void {
-  set({ desk: D.look(state.desk, id), pick: null })
+  // One in the background opens over whatever is there. One on the desk needs the desk.
+  const view = D.onDesk(state.desk, id) && !showsTerms(state) ? 'term' : state.view
+  set({ desk: D.look(state.desk, id), pick: null, view })
 }
 
 export function toBackground(id: string, at = 0): void {
   const from = rect(P(id))
   set({ desk: D.toBackground(state.desk, id, at), pick: null })
+  app.moved(id, 'sent_to_background')
   fly(from, () => rect(R(id)) ?? rect('[data-rail=terms]'))
 }
 
@@ -157,21 +177,28 @@ export function toDesk(id: string): void {
   const next = D.place(state.desk, id)
   if (!next) {
     // Full. The person chooses who makes room, never the app.
-    set({ pick: id, desk: { ...state.desk, peek: null } })
+    set({ pick: id, desk: { ...state.desk, peek: null }, view: showsTerms(state) ? state.view : 'term' })
     return
   }
-  set({ desk: next, pick: null })
+  set({ desk: next, pick: null, view: showsTerms(state) ? state.view : 'term' })
+  app.moved(id, 'put_on_desk')
   fly(from, () => rect(P(id)))
 }
 
 export function swapIn(id: string, target: string): void {
   set({ desk: D.swapIn(state.desk, id, target), pick: null })
+  app.moved(id, 'put_on_desk')
+  app.moved(target, 'sent_to_background')
 }
 
 export interface Start {
   cwd: string
   claude?: boolean
   message?: string
+  /** A command to start with, from the folder's settings. */
+  run?: string
+  env?: string
+  file?: string | null
   near?: string | null
   from?: string
 }
@@ -183,11 +210,11 @@ export async function newTerminal(o: Start): Promise<string | null> {
   const slow = window.setTimeout(() => say('Getting ready. macOS checks a new version the first time it runs.'), 700)
   try {
     const task = o.message?.trim() ? cut(o.message, 40) : undefined
-    const info = await app.create({ id, cwd: o.cwd, ...(o.claude ? { claude: o.message ?? '' } : {}), ...(task ? { task } : {}) })
+    const info = await app.create({ id, cwd: o.cwd, ...(o.claude ? { claude: o.message ?? '' } : {}), ...(o.run ? { run: o.run } : {}), ...(task ? { task } : {}), ...(o.env !== undefined ? { env: o.env } : {}), ...(o.file !== undefined ? { file: o.file } : {}), from: D.current(state.desk) })
     set({ terms: { ...state.terms, [id]: { ...info, since: Date.now(), ...(task ? { task } : {}) } } })
     const placed = D.place(state.desk, id, o.near ?? state.desk.focus)
     // A full desk is left alone. The new terminal opens over it instead.
-    set({ pick: null, desk: placed ? { ...placed, peek: null } : { ...state.desk, bg: [id, ...state.desk.bg], peek: id } })
+    set({ pick: null, desk: placed ? { ...placed, peek: null } : { ...state.desk, bg: [id, ...state.desk.bg], peek: id }, view: showsTerms(state) || !placed ? state.view : 'term' })
     fly(from, () => rect(P(id)))
     return id
   } catch (e) {
@@ -221,7 +248,7 @@ export function markUnread(id: string): void {
 
 export function split(id: string): void {
   const t = state.terms[id]
-  if (t && !D.isFull(state.desk)) void newTerminal({ cwd: t.cwd, near: id })
+  if (t && !D.isFull(state.desk)) void newTerminal({ cwd: t.cwd, near: id, env: t.env?.id ?? 'login', file: t.settingsFile })
 }
 
 export function askClose(id: string): void {
@@ -273,7 +300,8 @@ function showing(): string[] {
     if (Array.isArray(e)) for (const x of e) if (x.dir) walk(join(dir, x.name))
   }
   if (state.side === 'ex') for (const r of state.roots) walk(r)
-  return out
+  // An agent may change a file that is open here, wherever it is.
+  return [...new Set([...out, ...state.tabs.map(parent)])]
 }
 let watched = ''
 export function rewatch(): void {
@@ -299,9 +327,49 @@ export async function addFolder(): Promise<void> {
     }
     set({ side: 'ex', roots: [...state.roots, p], open: [...new Set([...state.open, p])], sel: { path: p, dir: true }, flash: p })
     await load(p)
+    void openWith(p)
   }
   rewatch()
 }
+
+export async function folderInfo(path: string): Promise<FolderInfo> {
+  const i = await app.folder(path)
+  set({ folders: { ...state.folders, [i.path]: i } })
+  return i
+}
+
+/** A folder was just opened. Start what its settings ask for, but only what you have said yes to. */
+export async function openWith(path: string): Promise<void> {
+  const i = await folderInfo(path).catch(() => null)
+  if (!i || i.path !== path) return
+  if (i.asks) set({ sheet: { kind: 'ask', path, info: i } })
+  else await startAll(path, i)
+}
+
+export async function startAll(path: string, i: FolderInfo): Promise<void> {
+  for (const s of i.workspace.start) await newTerminal(s.run === 'claude' ? { cwd: path, claude: true } : { cwd: path, run: s.run })
+}
+
+/** The same terminal, started again in another environment. */
+export async function switchEnv(id: string, to: { env?: string; file?: string | null }): Promise<void> {
+  const next = newId()
+  try {
+    const info = await app.switchEnv(id, next, to)
+    const { [id]: old, ...rest } = state.terms
+    const swap = (x: string): string => (x === id ? next : x)
+    const d = state.desk
+    set({
+      terms: { ...rest, [next]: { ...info, since: Date.now(), ...(old?.task ? { task: old.task } : {}) } },
+      desk: { ...d, cols: d.cols.map((c) => c.map(swap)), bg: d.bg.map(swap), focus: d.focus && swap(d.focus), peek: d.peek && swap(d.peek) }
+    })
+    app.closeTerm(id)
+    void folderInfo(info.cwd)
+  } catch (e) {
+    say(plain(e, 'It could not be started again.'))
+  }
+}
+
+const plain = (e: unknown, or: string): string => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : or)
 
 export function removeFolder(p: string): void {
   set({ roots: state.roots.filter((r) => r !== p), open: state.open.filter((d) => d !== p && !d.startsWith(p + '/')), sel: null })
@@ -324,6 +392,7 @@ export async function finishMaking(name: string): Promise<void> {
     const path = await app.make(m.dir, name, m.folder)
     set({ making: null, sel: { path, dir: m.folder }, flash: m.folder ? path : null })
     await load(m.dir)
+    if (!m.folder) openNew(path)
     if (parent(path) !== m.dir) 
       for (let d = parent(path); d.length > m.dir.length; d = parent(d)) {
         set({ open: [...new Set([...state.open, d])] })
@@ -350,14 +419,25 @@ export function setFont(size: number): void {
 
 // ------------------------------------------------------------------ commands from keys and the menu
 
+/** A new file opens ready to type in. */
+let openNew: (path: string) => void = () => {}
+export const onNewFile = (fn: typeof openNew): void => void (openNew = fn)
+
+/** The Files view closes its own tabs, since it knows what is not saved. */
+let closing: (path: string) => void = () => {}
+export const onCloseTab = (fn: typeof closing): void => void (closing = fn)
+let saving: (path: string) => void = () => {}
+export const onSave = (fn: typeof saving): void => void (saving = fn)
+
 let last = { c: '' as string, from: '', at: 0 }
 export function run(c: Command, from: 'key' | 'menu', clear: (id: string) => void): void {
   // One key press can reach us from the page and from the menu. Act once. Two presses are two.
   const at = performance.now()
   if (last.c === c && last.from !== from && at - last.at < 60) return
   last = { c, from, at }
-  const id = D.current(state.desk)
+  const id = showsTerms(state) || state.desk.peek ? D.current(state.desk) : null
   switch (c) {
+    case 'save': if (state.view === 'files' && state.tab) saving(state.tab); break
     case 'side': void (state.side ? showSide(state.side) : showSide('terms')); break
     case 'explorer': if (state.side !== 'ex') void showSide('ex'); break
     case 'new': set({ sheet: { kind: 'new', cwd: hereOr() } }); break
@@ -375,6 +455,7 @@ export function run(c: Command, from: 'key' | 'menu', clear: (id: string) => voi
       if (state.sheet) set({ sheet: null })
       else if (state.find) set({ find: null })
       else if (state.desk.peek) desk({ ...state.desk, peek: null })
+      else if (state.view === 'files' && state.tab) closing(state.tab)
       else window.close()
       break
     default: {
@@ -390,6 +471,9 @@ export const hereOr = (): string => {
 }
 
 // ------------------------------------------------------------------ starting up
+
+const fileSubs = new Set<(dir: string) => void>()
+export const onFiles = (fn: (dir: string) => void): void => void fileSubs.add(fn)
 
 function hear(e: AppEvent): void {
   if (e.t === 'info') {
@@ -415,7 +499,10 @@ function hear(e: AppEvent): void {
     // One that was given up on a moment ago takes a place again.
     set({ terms, desk: D.reconcile(state.desk, Object.keys(terms)) })
     if (e.restarted) say(`${e.terms.length === 1 ? 'A terminal' : `${e.terms.length} terminals`} stopped unexpectedly. The folder and text are back, in a new shell.`)
-  } else if (e.t === 'files') void load(e.dir).then(rewatch)
+  } else if (e.t === 'files') {
+    if (state.entries[e.dir]) void load(e.dir).then(rewatch)
+    for (const fn of fileSubs) fn(e.dir)
+  } else if (e.t === 'touched') set({ touched: e.files })
   else if (e.t === 'full') set({ full: e.on })
   else if (e.t === 'show' && state.terms[e.id]) look(e.id)
 }
@@ -428,11 +515,12 @@ export async function begin(): Promise<{ test: boolean }> {
   const terms: Record<string, Term> = {}
   for (const t of s.terms) terms[t.id] = { ...t, since: Date.now(), ...(s.state.terms[t.id]?.task ? { task: s.state.terms[t.id]!.task } : {}) }
   set({
-    ready: true, home: s.home, shells: s.shells, roots: s.state.roots, open: s.state.open, side: s.state.side, settings: s.state.settings,
+    ready: true, home: s.home, shells: s.shells, roots: s.state.roots, open: s.state.open, side: s.state.side, settings: s.state.settings, tabs: s.state.tabs, tab: s.state.tab,
     terms, silent: Object.fromEntries(s.silent.map((id) => [id, s.silent])), desk: D.reconcile(s.state.desk, Object.keys(terms)), full: await app.windowFull()
   })
   for (const e of early) hear(e)
-  if (state.side === 'ex') await Promise.all(state.open.map(load)).then(rewatch)
+  if (state.side === 'ex') await Promise.all(state.open.map(load))
+  rewatch()
   setInterval(() => set({ now: Date.now() }), 20_000)
   return { test: s.test }
 }

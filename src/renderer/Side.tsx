@@ -113,6 +113,7 @@ export function Rail() {
 }
 
 export function Bar() {
+  const view = use((s) => s.view)
   const d = use((s) => s.desk)
   const now = use((s) => s.now)
   const terms = use((s) => s.terms)
@@ -125,7 +126,9 @@ export function Bar() {
   return (
     <div className="bar">
       <div className="lights" />
-      <div className="seg" id="views" aria-label="View"><button data-view="term" aria-pressed="true">Terminals</button></div>
+      <div className="seg" id="views" aria-label="View">
+        {([['term', 'Terminals'], ['files', 'Files'], ['day', 'Day']] as const).map(([v, label]) => <button key={v} data-view={v} aria-pressed={view === v} onClick={() => set({ view: v, desk: { ...get().desk, peek: null } })}>{label}</button>)}
+      </div>
       <div className="strip" id="strip">
         {d.cols.length > 0 && <>Desk<div>{d.cols.map((c, i) => <div className="c" key={i}>{c.map(dot)}</div>)}</div></>}
         {d.bg.length > 0 && <>Background<div>{d.bg.map(dot)}</div></>}

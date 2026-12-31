@@ -1,7 +1,7 @@
 import { current } from '../core/desk'
 import { markOf } from '../core/turns'
 import { AWAY, Eyes, type Look } from '../core/unread'
-import { app, get, set, subscribe } from './store'
+import { app, get, set, showsTerms, subscribe } from './store'
 import { views } from './views'
 
 /** Watches whether the picked terminal is really being read, and says so when it is. */
@@ -19,7 +19,7 @@ let asking = false
 function picked(): string | null {
   const s = get()
   const id = current(s.desk)
-  return id && s.terms[id] && !s.traced.includes(id) && !s.sheet && !s.silent[id] ? id : null
+  return id && s.terms[id] && (showsTerms(s) || s.desk.peek) && !s.traced.includes(id) && !s.sheet && !s.silent[id] ? id : null
 }
 
 function lookAt(id: string): Look | null {

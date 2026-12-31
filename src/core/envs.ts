@@ -74,9 +74,18 @@ function label(version: string, all: { version: string }[]): string {
   return all.filter((n) => parts(n.version)[0] === major).length > 1 ? version.replace(/^v/, '') : String(major)
 }
 
-/** What a new terminal uses when nobody has chosen: what the folder clearly asks for, or your login. */
-export function usual(f: Found): Env {
-  const asks = f.venvs.length > 0 || (!!f.nodeWanted && !!matching(f.nodeWanted, f.nodes.map((n) => n.version))) || (!!f.rubyWanted && !!matching(f.rubyWanted, f.rubies.map((r) => r.version)))
-  // Whatever a folder asks for is offered first.
-  return asks ? offers(f)[0]! : LOGIN
+/**
+ * Programs inside a folder came with it, and going first on the path they could stand
+ * in for any command you type. So they are offered, and only used once you have picked them there.
+ */
+export const isInside = (e: Env): boolean => e.id.startsWith('venv:')
+
+/** What a new terminal uses when nobody has chosen: what you picked here before, what the folder asks for from your own Mac, or your login. */
+export function usual(f: Found, picked: string | null = null): Env {
+  const all = offers(f)
+  const before = picked && all.find((e) => e.id === picked)
+  if (before) return before
+  const node = f.nodeWanted && matching(f.nodeWanted, f.nodes.map((n) => n.version))
+  const ruby = f.rubyWanted && matching(f.rubyWanted, f.rubies.map((r) => r.version))
+  return (node && all.find((e) => e.id === `node:${node}`)) || (ruby && all.find((e) => e.id === `ruby:${ruby}`)) || LOGIN
 }

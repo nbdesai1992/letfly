@@ -4,11 +4,12 @@ import './style.css'
 import { commandFor } from '../core/keys'
 import { startDragging } from './drag'
 import { Stage } from './Desk'
+import { openFile, save, shut, startFiles } from './opened'
 import { Explorer } from './Explorer'
 import { Card, Ghost, listenForMenus, Menu, Sheet, Tip } from './Overlays'
 import { pretendFront, pretendIdle, startWatching } from './eyes'
 import { Bar, Next, Rail, Terms } from './Side'
-import { app, begin, get, look, newTerminal, run, set, subscribe, toBackground, toDesk, use } from './store'
+import { app, begin, get, look, newTerminal, onCloseTab, onNewFile, onSave, openWith, run, set, subscribe, toBackground, toDesk, use } from './store'
 import { startViews, syncViews, views } from './views'
 
 function App() {
@@ -41,6 +42,8 @@ const clear = (id: string): void => {
 window.addEventListener('keydown', (e) => {
   const c = commandFor({ code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey })
   if (!c) return
+  // In a file, find and the like belong to the editor.
+  if ((e.target as HTMLElement).closest?.('.codebox') && ['find', 'clear', 'split', 'background'].includes(c)) return
   e.preventDefault()
   e.stopPropagation()
   run(c, 'key', clear)
@@ -55,6 +58,10 @@ void begin().then(({ test }) => {
   syncViews()
   startDragging()
   startWatching()
+  startFiles()
+  onCloseTab(shut)
+  onSave((p) => void save(p))
+  onNewFile((p) => void openFile(p, { edit: true }))
   listenForMenus()
   createRoot(document.getElementById('root')!).render(<App />)
   subscribe(() => {
@@ -64,5 +71,5 @@ void begin().then(({ test }) => {
     }
   })
   // For the app's own tests, which read terminals and state directly.
-  if (test) Object.assign(window, { lf: { get, set, views, pretendFront, pretendIdle, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
+  if (test) Object.assign(window, { lf: { get, set, views, pretendFront, pretendIdle, openWith, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
 })

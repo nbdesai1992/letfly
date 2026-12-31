@@ -4,7 +4,7 @@
  */
 export type Command =
   | 'side' | 'explorer' | 'new' | 'new-here' | 'split' | 'background' | 'find' | 'clear' | 'settings'
-  | 'desk-1' | 'desk-2' | 'desk-3' | 'desk-4' | 'next' | 'bigger' | 'smaller' | 'normal' | 'close'
+  | 'desk-1' | 'desk-2' | 'desk-3' | 'desk-4' | 'next' | 'save' | 'bigger' | 'smaller' | 'normal' | 'close'
 
 export interface Key {
   code: string
@@ -29,6 +29,7 @@ export const SHORTCUTS: Record<Command, { code: string; ctrl?: true; shift?: tru
   'desk-3': { code: 'Digit3', show: 'Command+3' },
   'desk-4': { code: 'Digit4', show: 'Command+4' },
   next: { code: 'KeyJ', show: 'Command+J' },
+  save: { code: 'KeyS', show: 'Command+S' },
   bigger: { code: 'Equal', show: 'Command+=' },
   smaller: { code: 'Minus', show: 'Command+-' },
   normal: { code: 'Digit0', show: 'Command+0' },

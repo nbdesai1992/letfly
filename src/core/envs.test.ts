@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LOGIN, matching, newer, offers, usual, type Found } from './envs'
+import { isInside, LOGIN, matching, newer, offers, usual, type Found } from './envs'
 import { agreement, noWorkspace, okSettingsFile, plainlyShown, readWorkspace, writeWorkspace } from './workspace'
 
 const none: Found = { venvs: [], conda: [], nodeWanted: null, nodeUsed: false, nodes: [], rubyWanted: null, rubies: [] }
@@ -10,7 +10,10 @@ describe('the environments a folder offers', () => {
   it('Python, its own first, then conda’s', () => {
     const f = { venvs: [{ path: '/w/env', cfg: 'home = /usr\nversion = 3.9.1' }, { path: '/w/.venv', cfg: 'version_info = 3.12.4.final.0' }], conda: [{ path: '/c', python: '3.13.2', base: true }, { path: '/c/envs/stats', python: '3.10.1', base: false }, { path: '/c/envs/r', python: null, base: false }] }
     expect(labels(f)).toEqual(['Python 3.12 (.venv)', 'Python 3.9 (env)', 'Python 3.13 (conda base)', 'Python 3.10 (conda stats)', 'Python (conda r)', 'Login shell'])
-    expect(usual({ ...none, ...f })).toMatchObject({ id: 'venv:.venv', bin: '/w/.venv/bin', set: { VIRTUAL_ENV: '/w/.venv' } })
+    // It is in the folder, so it takes a yes.
+    expect(usual({ ...none, ...f })).toBe(LOGIN)
+    expect(offers({ ...none, ...f }).filter(isInside)).toHaveLength(2)
+    expect(usual({ ...none, ...f }, 'venv:.venv')).toMatchObject({ id: 'venv:.venv', bin: '/w/.venv/bin', set: { VIRTUAL_ENV: '/w/.venv' } })
     expect(offers({ ...none, ...f })[3]!.set).toEqual({ CONDA_PREFIX: '/c/envs/stats', CONDA_DEFAULT_ENV: 'stats' })
   })
   it('Node, the wanted one first, and the rest only where Node is used', () => {
@@ -19,6 +22,8 @@ describe('the environments a folder offers', () => {
     expect(labels({ nodes })).toEqual(['Login shell'])
     expect(usual({ ...none, nodeUsed: true, nodes })).toBe(LOGIN)
     expect(usual({ ...none, nodeWanted: '20', nodes }).label).toBe('Node 20')
+    expect(usual({ ...none, nodeWanted: '20', nodes, nodeUsed: true }, 'node:v18.20.1').label).toBe('Node 18')
+    expect(usual({ ...none, nodeWanted: '20', nodes }, 'venv:gone').label).toBe('Node 20')
     // It asks for one that is not installed.
     expect(usual({ ...none, nodeWanted: '99', nodeUsed: true, nodes })).toBe(LOGIN)
   })

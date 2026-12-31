@@ -4,6 +4,10 @@ set -q LETFLY_NONCE; or exit
 
 set -g __lf_nonce $LETFLY_NONCE
 set -g __lf_bin $LETFLY_BIN
+set -g __lf_env $LETFLY_ENV
+set -g __lf_set $LETFLY_ENV_SET
+set -e LETFLY_ENV
+set -e LETFLY_ENV_SET
 set -e LETFLY_NONCE
 set -e LETFLY_SHELL
 if set -q LETFLY_XDG_DATA_DIRS
@@ -16,6 +20,16 @@ function __lf_escape
 end
 
 function __lf_prompt --on-event fish_prompt
+    # The environment picked for this terminal, once your own startup files are done. After this it is yours to change.
+    if test -n "$__lf_env"
+        for pair in (string split \n -- $__lf_set)
+            set -l kv (string split -m 1 = -- $pair)
+            test (count $kv) -eq 2; and set -gx $kv[1] $kv[2]
+        end
+        set -gx PATH $__lf_env (string match -v -- $__lf_env $PATH)
+        set -e PYTHONHOME
+        set -g __lf_env
+    end
     if test -n "$__lf_bin"; and test "$PATH[1]" != "$__lf_bin"
         set -gx PATH $__lf_bin (string match -v -- $__lf_bin $PATH)
     end

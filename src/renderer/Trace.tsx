@@ -3,6 +3,7 @@ import type { CommandRecord } from '../core/protocol'
 import type { Request, Trace as Story } from '../core/session'
 import { clock, dur } from '../core/turns'
 import { Mark } from './Desk'
+import { openFile } from './opened'
 import { app, use, type Term } from './store'
 
 /** The terminal knows best whether the last request is over. Its file can leave that out. */
@@ -69,7 +70,7 @@ export function Trace({ t }: { t: Term }) {
               {r.steps.map((s, k) => (
                 <li key={k}>
                   {s.text}
-                  {s.files && <><br />{s.files.map((f) => <button key={f} data-file={f} onClick={() => app.openOutside(f.startsWith('/') ? f : `${t.cwd}/${f}`)}>{f}</button>)}</>}
+                  {s.files && <><br />{s.files.map((f) => <button key={f} data-file={f} onClick={() => void openFile(f.startsWith('/') ? f : `${t.cwd}/${f}`)}>{f}</button>)}</>}
                 </li>
               ))}
               <li className="x">{last ? <Mark t={t} /> : <i className="m idle" />}{ending(r, !last || ['back', 'read', 'done'].includes(t.agent!.st))}</li>

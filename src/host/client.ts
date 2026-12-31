@@ -77,7 +77,8 @@ export class HostClient {
             c.beats = m.beats === true
             clearTimeout(timer)
             // A host from an older version leaves out what it does not know.
-            for (const t of m.terms) c.terms.set(t.id, { ...t, last: t.last ?? null, agent: t.agent ?? null, rang: t.rang ?? null, resume: t.resume ?? null })
+            for (const t of m.terms) c.terms.set(t.id, { ...t, last: t.last ?? null, agent: t.agent ?? null, rang: t.rang ?? null, resume: t.resume ?? null, env: t.env ?? null, settingsFile: t.settingsFile ?? null })
+            if (m.touched?.length) setImmediate(() => c.onMessage({ t: 'touched', files: m.touched! }))
             resolve(c)
             continue
           }
@@ -124,6 +125,12 @@ export class HostClient {
   async commands(id: string): Promise<CommandRecord[]> {
     const m = await this.ask((rq) => ({ t: 'commands', rq, id }))
     return m.t === 'commands' ? m.list : []
+  }
+
+  async words(id: string): Promise<string> {
+    // A host from an older version does not know the question, and will not answer.
+    const m = await Promise.race([this.ask((rq) => ({ t: 'words', rq, id })), new Promise<null>((ok) => setTimeout(() => ok(null), 3000))])
+    return m?.t === 'words' ? m.text : ''
   }
 
   close(): void {

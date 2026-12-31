@@ -1,4 +1,5 @@
 import type { Agent } from './agent'
+import type { Env } from './envs'
 /**
  * Messages between the app and the terminal host.
  *
@@ -40,6 +41,16 @@ export interface TermInfo {
   rang: number | null
   /** A Claude session that was here before the Mac restarted, and can be picked up again. */
   resume: Resume | null
+  /** The environment it was started in. Null is the login shell. */
+  env: { id: string; label: string } | null
+  /** The settings file whose values it was given. Its name only. */
+  settingsFile: string | null
+}
+
+/** A file an agent wrote, for the marks in the Explorer. */
+export interface Touched {
+  path: string
+  made: boolean
 }
 
 export interface Resume {
@@ -60,6 +71,14 @@ export interface CreateOptions {
   /** Old text to show above a fresh shell, after a reboot. */
   restore?: string
   resume?: Resume
+  /** Resume this session as soon as the shell is ready. */
+  carryOn?: Resume
+  env?: Env | null
+  settingsFile?: string | null
+  /** Values from a settings file. They go straight into the shell's environment and are never written anywhere. */
+  vars?: Record<string, string>
+  /** The terminal that was in front when this one was started. */
+  from?: string | null
 }
 
 export type ToHost =
@@ -82,6 +101,15 @@ export type ToHost =
   | { t: 'resume'; id: string }
   | { t: 'theme'; fg: string; bg: string; cursor: string }
   | { t: 'commands'; rq: number; id: string }
+  /** Everything on its screen, as text that can be shown again. */
+  | { t: 'words'; rq: number; id: string }
+  /** Which folders are open, so the record can name them, and whether to keep one at all. */
+  | { t: 'about'; roots: string[]; record: boolean }
+  | { t: 'note'; id: string; event: 'sent_to_background' | 'put_on_desk' }
+  /** The screen was locked, or unlocked. */
+  | { t: 'locked'; on: boolean }
+  /** The person opened this file, so it needs no mark any more. */
+  | { t: 'looked'; path: string }
   | { t: 'retire' }
 
 export interface CommandRecord {
@@ -94,7 +122,8 @@ export interface CommandRecord {
 
 export type FromHost =
   /** `beats` means this host sends a beat every few seconds, so silence can be trusted to mean trouble. */
-  | { t: 'hello'; v: number; version: string; terms: TermInfo[]; beats?: boolean }
+  | { t: 'hello'; v: number; version: string; terms: TermInfo[]; beats?: boolean; touched?: Touched[] }
+  | { t: 'touched'; files: Touched[] }
   | { t: 'beat' }
   | { t: 'refused'; reason: string }
   | { t: 'created'; re: number; info: TermInfo }
@@ -109,6 +138,7 @@ export type FromHost =
   /** It just finished, or just started to need someone. */
   | { t: 'news'; id: string; news: 'back' | 'ask' }
   | { t: 'commands'; re: number; list: CommandRecord[] }
+  | { t: 'words'; re: number; text: string }
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()

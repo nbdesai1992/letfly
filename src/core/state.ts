@@ -6,6 +6,17 @@ export interface SavedTerm {
   shell: string
   /** What it was started for, when that is known. */
   task?: string
+  /** The environment it was started in, and the settings file it was given. Names only. */
+  env?: string
+  file?: string
+}
+
+/** What someone said yes to for a folder. Kept here, and never in the folder itself. */
+export interface Agreed {
+  /** The environment picked there, which new terminals use. */
+  env?: string
+  /** Exactly which commands may run when it is opened. */
+  start?: string
 }
 
 export interface Settings {
@@ -18,6 +29,8 @@ export interface Settings {
   notify: boolean
   /** Count what is new on the Dock icon. */
   badge: boolean
+  /** Keep the record behind the Day page. */
+  record: boolean
 }
 
 export interface AppState {
@@ -29,6 +42,10 @@ export interface AppState {
   desk: Desk
   terms: Record<string, SavedTerm>
   settings: Settings
+  agreed: Record<string, Agreed>
+  /** Files open in the Files view, and the one showing. */
+  tabs: string[]
+  tab: string | null
   window: { x?: number; y?: number; width: number; height: number; full?: boolean }
 }
 
@@ -44,7 +61,10 @@ export const freshState = (): AppState => ({
   side: 'terms',
   desk: emptyDesk(),
   terms: {},
-  settings: { fontSize: 12.5, shell: '', optionIsMeta: true, notify: true, badge: true },
+  settings: { fontSize: 12.5, shell: '', optionIsMeta: true, notify: true, badge: true, record: true },
+  agreed: {},
+  tabs: [],
+  tab: null,
   window: { width: 1440, height: 900 }
 })
 
@@ -52,6 +72,9 @@ const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object'
 const strs = (x: unknown): string[] => (Array.isArray(x) ? [...new Set(x.filter((s): s is string => typeof s === 'string'))] : [])
 const num = (x: unknown, or: number, lo: number, hi: number): number => (typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : or)
 const bool = (x: unknown, or: boolean): boolean => (typeof x === 'boolean' ? x : or)
+
+/** One text field, if it is there and is text. */
+const some = <K extends string>(o: Record<string, unknown>, k: K): { [P in K]?: string } => (typeof o[k] === 'string' ? ({ [k]: o[k] } as { [P in K]?: string }) : {})
 
 /** Read saved state, keeping every part that makes sense and quietly replacing the rest. */
 export function readState(raw: unknown): AppState {
@@ -62,10 +85,11 @@ export function readState(raw: unknown): AppState {
   const ys = Array.isArray(split.y) ? split.y : []
   const set = obj(s.settings)
   const w = obj(s.window)
+  const tabs = strs(s.tabs).filter((p) => p.startsWith('/'))
   const terms: Record<string, SavedTerm> = {}
   for (const [id, t] of Object.entries(obj(s.terms))) {
     const o = obj(t)
-    if (typeof o.cwd === 'string') terms[id] = { cwd: o.cwd, shell: typeof o.shell === 'string' ? o.shell : '', ...(typeof o.task === 'string' ? { task: o.task } : {}) }
+    if (typeof o.cwd === 'string') terms[id] = { cwd: o.cwd, shell: typeof o.shell === 'string' ? o.shell : '', ...some(o, 'task'), ...some(o, 'env'), ...some(o, 'file') }
   }
   return {
     v: 1,
@@ -85,8 +109,12 @@ export function readState(raw: unknown): AppState {
       shell: typeof set.shell === 'string' ? set.shell : '',
       optionIsMeta: bool(set.optionIsMeta, true),
       notify: bool(set.notify, true),
-      badge: bool(set.badge, true)
+      badge: bool(set.badge, true),
+      record: bool(set.record, true)
     },
+    agreed: Object.fromEntries(Object.entries(obj(s.agreed)).filter(([p]) => p.startsWith('/')).map(([p, a]) => [p, { ...some(obj(a), 'env'), ...some(obj(a), 'start') }])),
+    tabs,
+    tab: typeof s.tab === 'string' && tabs.includes(s.tab) ? s.tab : (tabs[0] ?? null),
     window: {
       width: num(w.width, 1440, MIN_WIDTH, 10_000),
       height: num(w.height, 900, MIN_HEIGHT, 10_000),
@@ -95,6 +123,9 @@ export function readState(raw: unknown): AppState {
     }
   }
 }
+
+/** The line shown where a terminal was started again in another environment. */
+export const switchedLine = (label: string, file: string | null): string => `\x1b[0m\r\n\x1b[2m── Started again in ${label}${file ? `, with ${file}` : ''} ──\x1b[0m\r\n\r\n`
 
 /** The line shown between old text and a new shell after the Mac restarted. */
 export function restartedLine(when: Date): string {
