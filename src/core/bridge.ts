@@ -1,6 +1,7 @@
 import type { Command } from './keys'
 import type { CommandRecord, TermInfo } from './protocol'
 import type { AppState } from './state'
+import type { Trace } from './session'
 import type { Entry } from './tree'
 
 /** Everything the interface may ask of the app. Nothing else is reachable from it. */
@@ -20,6 +21,13 @@ export interface Bridge {
   /** Give up on a host that does not answer, and start its terminals again. */
   restartTerms(id: string): void
   clearTerm(id: string): void
+  /** The person was reading here, and now looks elsewhere. */
+  left(id: string): void
+  mark(id: string, as: 'seen' | 'unread' | 'done'): void
+  /** Pick up the Claude session that was here before a restart. */
+  resume(id: string): void
+  /** The story of a terminal's Claude session, from Claude Code's own record. */
+  trace(id: string): Promise<Trace | null>
   commands(id: string): Promise<CommandRecord[]>
   theme(c: { fg: string; bg: string; cursor: string }): void
 
@@ -38,7 +46,7 @@ export interface Bridge {
 
 export type AppEvent =
   | { t: 'info'; id: string; patch: Partial<TermInfo> }
-  | { t: 'snapshot'; id: string; n?: number; cols: number; rows: number; data: string }
+  | { t: 'snapshot'; id: string; n?: number; cols: number; rows: number; data: string; left?: number | null }
   | { t: 'bell'; id: string }
   | { t: 'exit'; id: string; code: number }
   | { t: 'lost'; ids: string[] }
@@ -48,4 +56,6 @@ export type AppEvent =
   | { t: 'again'; terms: TermInfo[]; restarted: boolean }
   | { t: 'files'; dir: string }
   | { t: 'command'; command: Command }
+  /** Bring this terminal forward. Someone clicked its notification. */
+  | { t: 'show'; id: string }
   | { t: 'full'; on: boolean }

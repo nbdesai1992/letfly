@@ -14,6 +14,10 @@ export interface Settings {
   shell: string
   /** Option works as Meta, which many terminal programs expect. Off types accents instead. */
   optionIsMeta: boolean
+  /** Say so in macOS when a terminal needs you and the app is not in front. */
+  notify: boolean
+  /** Count what is new on the Dock icon. */
+  badge: boolean
 }
 
 export interface AppState {
@@ -40,7 +44,7 @@ export const freshState = (): AppState => ({
   side: 'terms',
   desk: emptyDesk(),
   terms: {},
-  settings: { fontSize: 12.5, shell: '', optionIsMeta: true },
+  settings: { fontSize: 12.5, shell: '', optionIsMeta: true, notify: true, badge: true },
   window: { width: 1440, height: 900 }
 })
 
@@ -79,7 +83,9 @@ export function readState(raw: unknown): AppState {
     settings: {
       fontSize: num(set.fontSize, f.settings.fontSize, FONT_MIN, FONT_MAX),
       shell: typeof set.shell === 'string' ? set.shell : '',
-      optionIsMeta: bool(set.optionIsMeta, true)
+      optionIsMeta: bool(set.optionIsMeta, true),
+      notify: bool(set.notify, true),
+      badge: bool(set.badge, true)
     },
     window: {
       width: num(w.width, 1440, MIN_WIDTH, 10_000),

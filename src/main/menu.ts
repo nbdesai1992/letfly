@@ -43,6 +43,8 @@ export function buildMenu(run: (c: Command) => void, quitAll: () => void): Menu 
     {
       label: 'View',
       submenu: [
+        item('Next Terminal That Is New', 'next'),
+        line,
         item('Side Panel', 'side'),
         item('Explorer', 'explorer'),
         line,

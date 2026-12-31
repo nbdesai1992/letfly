@@ -6,6 +6,7 @@ import { cut } from '../core/names'
 import type { TermInfo } from '../core/protocol'
 import { FONT_MAX, FONT_MIN, freshState, type Settings } from '../core/state'
 import { baseName, join, parent, type Entry } from '../core/tree'
+import { nextUp, type Turn } from '../core/turns'
 
 declare global {
   interface Window {
@@ -26,6 +27,7 @@ export type Sheet =
   | { kind: 'settings' }
   | { kind: 'close'; id: string }
   | { kind: 'restart'; id: string }
+  | { kind: 'approx' }
   | { kind: 'tidy'; ids: string[] }
 
 export interface Menu {
@@ -64,6 +66,12 @@ export interface State {
   sheet: Sheet | null
   drag: Drag | null
   find: string | null
+  /** Terminals whose summary is folded to one line. */
+  fold: string[]
+  /** Terminals showing their trace instead of their text. */
+  traced: string[]
+  /** Marked unread by hand while you were on it. It stays that way until you leave and come back. */
+  held: string | null
   /** A file being dragged in from outside, over this terminal. */
   over: string | null
   full: boolean
@@ -74,7 +82,7 @@ export interface State {
 const f = freshState()
 let state: State = {
   ready: false, home: '', shells: [], roots: f.roots, open: f.open, side: f.side, desk: f.desk, terms: {}, silent: {}, settings: f.settings, entries: {},
-  sel: null, making: null, flash: null, pick: null, menu: null, sheet: null, drag: null, find: null, over: null, full: false, note: null, now: Date.now()
+  sel: null, making: null, flash: null, pick: null, menu: null, sheet: null, drag: null, find: null, fold: [], traced: [], held: null, over: null, full: false, note: null, now: Date.now()
 }
 const subs = new Set<() => void>()
 
@@ -190,6 +198,26 @@ export async function newTerminal(o: Start): Promise<string | null> {
   }
 }
 
+/** Every terminal in the order the list shows them. */
+export const inOrder = (s: State): Turn[] => [...D.deskIds(s.desk), ...s.desk.bg].flatMap((id) => s.terms[id] ?? [])
+
+export function goNext(): void {
+  const to = nextUp(inOrder(state), D.current(state.desk))
+  if (to) look(to)
+}
+
+const flip = (all: string[], id: string): string[] => (all.includes(id) ? all.filter((x) => x !== id) : [...all, id])
+export const toggleFold = (id: string): void => set({ fold: flip(state.fold, id) })
+export function toggleTrace(id: string): void {
+  if (D.onDesk(state.desk, id)) look(id)
+  set({ traced: flip(state.traced, id) })
+}
+
+export function markUnread(id: string): void {
+  set({ held: id })
+  app.mark(id, 'unread')
+}
+
 export function split(id: string): void {
   const t = state.terms[id]
   if (t && !D.isFull(state.desk)) void newTerminal({ cwd: t.cwd, near: id })
@@ -198,7 +226,8 @@ export function split(id: string): void {
 export function askClose(id: string): void {
   const t = state.terms[id]
   if (state.silent[id]) set({ sheet: { kind: 'restart', id } })
-  else if (t?.running) set({ sheet: { kind: 'close', id } })
+  // A session nobody asked anything in, or one you called done, has nothing to lose.
+  else if (t?.agent ? !['ready', 'done'].includes(t.agent.st) : t?.running) set({ sheet: { kind: 'close', id } })
   else app.closeTerm(id)
 }
 
@@ -214,7 +243,7 @@ function gone(ids: string[]): void {
     delete terms[id]
     d = D.remove(d, id)
   }
-  set({ terms, desk: d, pick: state.pick && ids.includes(state.pick) ? null : state.pick, sheet: state.sheet && 'id' in state.sheet && ids.includes(state.sheet.id) ? null : state.sheet })
+  set({ terms, desk: d, traced: state.traced.filter((x) => !ids.includes(x)), fold: state.fold.filter((x) => !ids.includes(x)), pick: state.pick && ids.includes(state.pick) ? null : state.pick, sheet: state.sheet && 'id' in state.sheet && ids.includes(state.sheet.id) ? null : state.sheet })
 }
 
 let noteTimer = 0
@@ -336,6 +365,7 @@ export function run(c: Command, clear: (id: string) => void): void {
     case 'background': if (id && D.onDesk(state.desk, id)) toBackground(id); break
     case 'find': if (id) set({ find: state.find === id ? null : id }); break
     case 'clear': if (id) clear(id); break
+    case 'next': goNext(); break
     case 'settings': set({ sheet: { kind: 'settings' } }); break
     case 'bigger': setFont(state.settings.fontSize + 1); break
     case 'smaller': setFont(state.settings.fontSize - 1); break
@@ -385,6 +415,7 @@ function hear(e: AppEvent): void {
     if (e.restarted) say(`${e.terms.length === 1 ? 'A terminal' : `${e.terms.length} terminals`} stopped unexpectedly. The folder and text are back, in a new shell.`)
   } else if (e.t === 'files') void load(e.dir).then(rewatch)
   else if (e.t === 'full') set({ full: e.on })
+  else if (e.t === 'show' && state.terms[e.id]) look(e.id)
 }
 
 export async function begin(): Promise<{ test: boolean }> {

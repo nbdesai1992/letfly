@@ -1,6 +1,6 @@
 import { _electron, test as base, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { execSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -69,6 +69,8 @@ export class App {
     if (size) await this.size(size.width, size.height)
     await this.page.waitForFunction(() => 'lf' in window)
     await this.page.waitForSelector('#win')
+    // The test tool tells every page it has focus. Start from the truth: nobody is looking.
+    await this.front(false)
     return this
   }
 
@@ -128,6 +130,44 @@ export class App {
 
   async quit(): Promise<void> {
     await this.electron.close().catch(() => {})
+  }
+
+  /** Put the stand-in for Claude Code on the path. */
+  standIn(): this {
+    mkdirSync(join(this.home, '.local/bin'), { recursive: true })
+    copyFileSync(join(root, 'tests/stand-in/claude'), join(this.home, '.local/bin/claude'))
+    appendFileSync(join(this.home, '.zshrc'), 'export PATH="$HOME/.local/bin:$PATH"\n')
+    return this
+  }
+
+  /** Start a session with a first message, and wait until it works on it. */
+  async claude(cwd: string, message: string, on: 'desk' | 'bg' = 'desk'): Promise<string> {
+    const before = new Set(await this.state((s) => Object.keys(s.terms)))
+    await this.page.evaluate(([c, m]) => (window as any).lf.newTerminal({ cwd: c, claude: true, message: m }), [cwd, message])
+    const id = (await this.state((s) => Object.keys(s.terms))).find((x) => !before.has(x))!
+    await this.page.waitForFunction((i) => (window as any).lf.get().terms[i]?.agent?.st === 'work', id)
+    if (on === 'bg') await this.page.evaluate((i) => (window as any).lf.toBackground(i), id)
+    return id
+  }
+
+  /** Tell the stand-in in a terminal what to do. */
+  tell(id: string, ...steps: Record<string, unknown>[]): void {
+    mkdirSync(join(this.home, 'ctl'), { recursive: true })
+    appendFileSync(join(this.home, 'ctl', id), steps.map((s) => JSON.stringify(s) + '\n').join(''))
+  }
+
+  /** Wait until the list shows a terminal in this state. */
+  is(id: string, st: string): Promise<void> {
+    return expect(this.page.locator(`.row[data-id="${id}"]`)).toHaveAttribute('data-st', st)
+  }
+
+  /** Whether the window counts as being in front. In tests it never really is. */
+  front(is: boolean): Promise<void> {
+    return this.page.evaluate((f) => (window as any).lf.pretendFront(f), is)
+  }
+
+  opened(): Promise<string[]> {
+    return this.electron.evaluate(() => [...(globalThis as any).letflyOpened])
   }
 
   hostPids(): number[] {

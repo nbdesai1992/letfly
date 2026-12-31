@@ -102,7 +102,7 @@ export function swapIn(d: Desk, id: string, target: string): Desk {
 export function toBackground(d: Desk, id: string, at = 0): Desk {
   const bg = d.bg.filter((x) => x !== id)
   bg.splice(Math.max(0, Math.min(at, bg.length)), 0, id)
-  return settle({ ...d, cols: without(d.cols, id), bg })
+  return settle({ ...d, cols: without(d.cols, id), bg, peek: d.peek === id ? null : d.peek })
 }
 
 /** Look at a terminal: focus it if it is on the desk, or open it over the desk if it is not. */

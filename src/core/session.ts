@@ -249,13 +249,18 @@ export class SessionReader {
     }
   }
 
+  /** Claude Code's own name for the session. */
+  name(): string | null {
+    return this.title
+  }
+
   trace(): Trace {
     const short = (p: string): string => (this.root && p.startsWith(this.root + '/') ? p.slice(this.root.length + 1) : p)
     return {
-      requests: this.requests.map(({ acts, closing: _, ...r }, i) => {
+      requests: this.requests.map(({ acts, at, end, ask, how, last }, i) => {
         // An older request that never said it ended was simply followed by the next one.
         const over = i < this.requests.length - 1
-        return { ...r, how: r.how === 'open' && over ? 'finished' : r.how, end: r.how === 'open' && !over ? null : r.end, steps: group(acts, short) }
+        return { at, end: how === 'open' && !over ? null : end, ask, how: how === 'open' && over ? 'finished' : how, last, steps: group(acts, short) }
       }),
       files: this.files.size,
       skipped: this.skipped,

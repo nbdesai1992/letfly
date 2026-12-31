@@ -289,7 +289,8 @@ export class Hosts {
       socketPath,
       shellDir: join(at.resources, 'shell'),
       binDir: join(at.resources, 'bin'),
-      claudeDir: join(at.resources, 'claude')
+      claudeDir: join(at.resources, 'claude'),
+      ...(this.env.LETFLY_TEST_RAW ? { raw: true } : {})
     }
     const log = openSync(join(this.dataDir, 'run', 'host.log'), 'a', 0o600)
     const child = spawn(at.exe, [at.script], {

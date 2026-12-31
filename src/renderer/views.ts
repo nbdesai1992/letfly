@@ -1,4 +1,4 @@
-import { Terminal, type ITheme } from '@xterm/xterm'
+import { Terminal, type IDecoration, type IMarker, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
@@ -6,7 +6,9 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { deskIds, look, onDesk as isOnDesk, visibleIds } from '../core/desk'
 import { safePaste, shellPaths } from '../core/paste'
-import { app, get, onDesk, set } from './store'
+import { markOf } from '../core/turns'
+import { pressed } from './eyes'
+import { app, get, onDesk, set, subscribe } from './store'
 
 export const theme: ITheme = {
   background: '#161614', foreground: '#dcd9d1', cursor: '#e6e2d8', cursorAccent: '#161614', selectionBackground: '#4a4a44', selectionInactiveBackground: '#383833',
@@ -50,6 +52,8 @@ export class View {
   /** Which request for a picture we are waiting for. Anything meant for an earlier one is ignored. */
   private look = 0
   private live = false
+  private left: IMarker | null = null
+  private line: IDecoration | null = null
 
   constructor(readonly id: string) {
     this.root.className = 'view'
@@ -70,6 +74,7 @@ export class View {
     this.term.onData((d) => app.write(id, d))
     this.term.onBinary((d) => app.write(id, d, true))
     this.term.attachCustomKeyEventHandler((e) => {
+      if (e.type === 'keydown') pressed(id)
       // A new line without sending, which Claude Code and shells both understand.
       if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.type === 'keydown') app.write(id, '\x1b\r')
@@ -167,7 +172,45 @@ export class View {
     }
   }
 
-  snapshot(n: number | undefined, cols: number, rows: number, data: string): void {
+  /** The end of the output is on screen. */
+  atEnd(): boolean {
+    const b = this.term.buffer.active
+    return b.viewportY >= b.baseY
+  }
+
+  /** A full-screen program is showing. */
+  full(): boolean {
+    return this.term.buffer.active.type === 'alternate'
+  }
+
+  /** You stopped reading here. */
+  leave(): void {
+    if (this.full()) return
+    this.left?.dispose()
+    this.left = this.term.registerMarker(0) ?? null
+    this.showNew()
+  }
+
+  /** A thin line above what came since you looked. Only while it is unread, and only where there is scrollback. */
+  showNew(): void {
+    const t = get().terms[this.id]
+    const want = !!t && ['back', 'ask'].includes(markOf(t)) && !this.full() && !!this.left && !this.left.isDisposed
+    if (!want) {
+      this.line?.dispose()
+      this.line = null
+      return
+    }
+    if (this.line && !this.line.isDisposed) return
+    const b = this.term.buffer.active
+    if (b.baseY + b.cursorY - this.left!.line < 2) return
+    this.line = this.term.registerDecoration({ marker: this.left!, width: this.term.cols, layer: 'top' }) ?? null
+    this.line?.onRender((el) => {
+      el.className = `xterm-decoration since ${markOf(get().terms[this.id] ?? t!)}`
+      el.textContent = 'New since you looked'
+    })
+  }
+
+  snapshot(n: number | undefined, cols: number, rows: number, data: string, left?: number | null): void {
     if (n !== undefined && n !== this.look) return
     this.live = true
     this.term.resize(cols, rows)
@@ -178,6 +221,9 @@ export class View {
       this.sent = `${cols}x${rows}`
       this.size()
       this.term.scrollToBottom()
+      const b = this.term.buffer.active
+      this.left = left && left > 0 && left <= b.baseY + b.cursorY ? (this.term.registerMarker(-left) ?? null) : null
+      this.showNew()
     })
   }
 
@@ -235,10 +281,16 @@ export function startViews(): void {
   app.theme({ fg: theme.foreground!, bg: theme.background!, cursor: theme.cursor! })
   app.onData((id, bytes) => views.get(id)?.data(bytes))
   app.on((e) => {
-    if (e.t === 'snapshot') views.get(e.id)?.snapshot(e.n, e.cols, e.rows, e.data)
+    if (e.t === 'snapshot') views.get(e.id)?.snapshot(e.n, e.cols, e.rows, e.data, e.left)
     else if (e.t === 'again') for (const t of e.terms) views.get(t.id)?.attach()
   })
   onDesk(syncViews)
+  let terms = get().terms
+  subscribe(() => {
+    if (get().terms === terms) return
+    terms = get().terms
+    for (const v of views.values()) v.showNew()
+  })
 }
 
 export const deskOrder = (): string[] => deskIds(get().desk)

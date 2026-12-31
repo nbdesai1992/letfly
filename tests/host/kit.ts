@@ -1,9 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { Terminal } from '@xterm/headless'
 import { Hosts, type HostSource } from '../../src/main/hosts'
+import type { Agent } from '../../src/core/agent'
 import type { CreateOptions, FromHost, TermInfo } from '../../src/core/protocol'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -51,6 +52,7 @@ export class Rig {
   hosts: Hosts
   exits = new Map<string, number>()
   bells = 0
+  news: string[] = []
   silent = new Set<string>()
   screens = new Map<string, Terminal>()
   private n = 0
@@ -59,7 +61,7 @@ export class Rig {
     if (o.dir) this.dir = o.dir
     this.home = o.home ?? makeHome()
     if (this.home === homedir()) throw new Error('a test tried to use the real home folder')
-    const env = { ...process.env, HOME: this.home }
+    const env = { ...process.env, HOME: this.home, LETFLY_TEST_RAW: '1' }
     this.hosts = new Hosts(this.dir, o.src ?? source, o.identity ?? 'test-boot|test-login', env)
     this.wire()
   }
@@ -68,6 +70,7 @@ export class Rig {
     this.hosts.onMessage = (m: FromHost) => {
       if (m.t === 'exit') this.exits.set(m.id, m.code)
       if (m.t === 'bell') this.bells++
+      if (m.t === 'news') this.news.push(`${m.id} ${m.news}`)
       if (m.t === 'snapshot') {
         const s = new Terminal({ cols: m.cols, rows: m.rows, scrollback: 10_000, allowProposedApi: true })
         s.write(m.data)
@@ -95,6 +98,22 @@ export class Rig {
 
   type(id: string, data: string): void {
     this.hosts.of(id)!.send({ t: 'write', id, data })
+  }
+
+  /** Put the stand-in where the real claude would be. */
+  standIn(): void {
+    copyFileSync(join(root, 'tests/stand-in/claude'), join(this.home, '.local/bin/claude'))
+  }
+
+  /** Tell the stand-in in a terminal what to do. */
+  tell(id: string, ...steps: Record<string, unknown>[]): void {
+    mkdirSync(join(this.home, 'ctl'), { recursive: true })
+    appendFileSync(join(this.home, 'ctl', id), steps.map((s) => JSON.stringify(s) + '\n').join(''))
+  }
+
+  /** Wait for a session to reach a state. */
+  state(id: string, st: string, ms = 5000): Promise<Agent> {
+    return until(`${id} to be ${st}, not ${this.info(id)?.agent?.st}`, () => (this.info(id)?.agent?.st === st ? this.info(id)!.agent! : null), ms)
   }
 
   info(id: string): TermInfo {

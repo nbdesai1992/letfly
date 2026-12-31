@@ -1,0 +1,66 @@
+#!/usr/bin/python3 -u
+"""Stands in for Claude Code in tests: the same events, the same session file, no AI.
+Type to it like a person. Tests steer it by adding lines to $HOME/ctl/<terminal>."""
+import json, os, select, subprocess, sys, termios, time, tty, uuid
+
+term, home = os.environ.get('LETFLY_TERM', 'none'), os.environ['HOME']
+tell = os.path.join(os.environ.get('LETFLY_CLAUDE', ''), 'tell')
+args, resume, message, hooks = sys.argv[1:], None, None, False
+while args:
+    a = args.pop(0)
+    if a == '--settings': hooks = 'tell' in open(args.pop(0)).read()
+    elif a == '--resume': resume = args.pop(0)
+    elif not a.startswith('-'): message = a
+if os.environ.get('NO_HOOKS'): hooks = False
+sid = resume or str(uuid.uuid4())
+path = os.path.join(home, '.claude/projects/p', sid + '.jsonl')
+os.makedirs(os.path.dirname(path), exist_ok=True)
+log = open(path, 'a')
+stamp = lambda: time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime()) + '.%03dZ' % (time.time() % 1 * 1000)
+def out(s): os.write(1, (s.replace('\n', '\r\n') + '\r\n').encode())
+def write(o): log.write(json.dumps({'timestamp': stamp(), 'sessionId': sid, **o}) + '\n'); log.flush()
+def event(name, **more):
+    if hooks: subprocess.run([tell], input=json.dumps({'session_id': sid, 'transcript_path': path, 'cwd': os.getcwd(), 'hook_event_name': name, **more}).encode())
+def title(s): os.write(1, ('\x1b]0;%s\x07' % s).encode())
+def submit(text, auto=False):
+    write({'type': 'user', 'origin': {'kind': 'task-notification' if auto else 'human'}, 'message': {'role': 'user', 'content': text}})
+    title('⠂ Working'); event('UserPromptSubmit', prompt=text)
+    if not auto: out('> ' + text)
+def says(text): write({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}); out(text)
+def tool(name, inp, result='ok', bad=False, quiet=False):
+    i = 'toolu_' + uuid.uuid4().hex[:8]
+    write({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': i, 'name': name, 'input': inp}]}})
+    write({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': i, 'content': result, 'is_error': bad}]}, 'toolUseResult': {}})
+    out('[%s]' % name)
+    if not quiet: event('PostToolUseFailure' if bad else 'PostToolUse', tool_name=name, tool_input=inp)
+def finish(text='Done.', left=()):
+    says(text); title('✳ Claude'); write({'type': 'system', 'subtype': 'turn_duration', 'durationMs': 1})
+    event('Stop', stop_hook_active=False, last_assistant_message=text, background_tasks=list(left), session_crons=[])
+
+old = termios.tcgetattr(0); tty.setraw(0)
+os.write(1, b'\x1b[?2004h'); out('Claude stand-in in ' + os.getcwd()); title('✳ Claude')
+event('SessionStart', source='resume' if resume else 'startup')
+if message: submit(message)
+ctl = os.path.join(home, 'ctl', term); os.makedirs(os.path.dirname(ctl), exist_ok=True); open(ctl, 'a').close()
+f, line, going = open(ctl), '', True
+f.seek(0, 0 if not resume else 2)
+while going:
+    if select.select([0], [], [], 0.02)[0]:
+        for c in os.read(0, 4096).decode(errors='replace').replace('\x1b[200~', '').replace('\x1b[201~', ''):
+            if c == '\r':
+                if line.strip(): submit(line)
+                line = ''
+            elif c == '\x03' or c == '\x04': going = False
+            elif c == '\x1b': title('✳ Claude'); event('Interrupt', source='user', reason='stop', via='terminal'); write({'type': 'user', 'message': {'role': 'user', 'content': '[Request interrupted by user]'}}); out('Interrupted')
+            elif c >= ' ': line += c; os.write(1, c.encode())
+    for l in iter(f.readline, ''):
+        o = json.loads(l); do = o.pop('do')
+        if do == 'exit': going = False
+        elif do == 'event': event(o.pop('name'), **o)
+        elif do == 'print': out(o['text'])
+        elif do == 'raw': os.write(1, o['text'].encode())
+        elif do == 'title': write({'type': 'ai-title', 'aiTitle': o['text']})
+        elif do == 'exec': exec(o['py'])
+        else: globals()[do](**o)
+termios.tcsetattr(0, termios.TCSADRAIN, old); os.write(1, b'\x1b[?2004l\x1b[?1049l')
+event('SessionEnd', reason='prompt_input_exit')

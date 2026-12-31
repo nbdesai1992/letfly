@@ -1,3 +1,4 @@
+import { rootOf } from './names'
 /** The Explorer's rules, matching how VS Code orders, hides and names things. */
 export interface Entry {
   name: string
@@ -51,3 +52,12 @@ export function iconFor(name: string): Icon {
 /** Kinds of file that do something when opened, rather than show something. */
 export const wouldRun = (path: string): boolean =>
   /\.(app|command|tool|terminal|workflow|action|scpt|scptd|applescript|pkg|mpkg|dmg|iso|jar|inetloc|fileloc|ftploc|afploc|vncloc|webloc|url|prefpane|kext|plugin|qlgenerator|saver|mobileconfig|configprofile|shortcut)$/i.test(path)
+
+/** The row a terminal shows up on: the deepest folder that is visible on the way to it. */
+export function rowFor(cwd: string, roots: string[], open: string[]): string | null {
+  const root = rootOf(cwd, roots)
+  if (!root) return null
+  let at = root.replace(/(.)\/+$/, '$1')
+  while (open.includes(at) && cwd !== at) at = join(at, cwd.slice(at === '/' ? 1 : at.length + 1).split('/')[0]!)
+  return at
+}

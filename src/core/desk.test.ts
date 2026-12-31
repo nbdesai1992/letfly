@@ -124,3 +124,11 @@ describe('closing and coming back', () => {
     expect(d.bg).toEqual(['c', 'e'])
   })
 })
+
+describe('sending a terminal back that was open over the desk', () => {
+  it('closes it, and leaves any other one open', () => {
+    const d: Desk = { ...emptyDesk(), cols: [['a']], bg: ['b', 'c'], focus: 'a', peek: 'b' }
+    expect(toBackground(d, 'b').peek).toBeNull()
+    expect(toBackground(d, 'c').peek).toBe('b')
+  })
+})

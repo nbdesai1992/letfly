@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { iconFor, join, litFolder } from '../core/tree'
+import { iconFor, join, litFolder, rowFor } from '../core/tree'
+import { status } from '../core/turns'
+import { doing, Mark } from './Desk'
 import { FILE, I } from './icons'
-import { addFolder, app, finishMaking, get, newTerminal, set, startMaking, toggle, use } from './store'
+import { addFolder, app, finishMaking, get, inOrder, look, nameOf, newTerminal, set, startMaking, toggle, use } from './store'
 import { baseName } from '../core/tree'
 
 const level = (l: number) => ({ '--l': l }) as React.CSSProperties
@@ -26,6 +28,29 @@ function Making({ l }: { l: number }) {
       {m.error && <div className="why" style={level(l)} role="alert">{m.error}</div>}
     </>
   )
+}
+
+/** Which terminals show on which row. Worked out once for the whole tree. */
+let made: { terms: unknown; open: unknown; roots: unknown; desk: unknown; at: Map<string, string[]> } | null = null
+function termsAt(s: ReturnType<typeof get>, path: string): string[] | undefined {
+  if (!made || made.terms !== s.terms || made.open !== s.open || made.roots !== s.roots || made.desk !== s.desk) {
+    const at = new Map<string, string[]>()
+    for (const t of inOrder(s)) {
+      const row = rowFor(s.terms[t.id]!.cwd, s.roots, s.open)
+      if (row) at.set(row, [...(at.get(row) ?? []), t.id])
+    }
+    made = { terms: s.terms, open: s.open, roots: s.roots, desk: s.desk, at }
+  }
+  return made.at.get(path)
+}
+
+function Marks({ path }: { path: string }) {
+  const ids = use((s) => termsAt(s, path))
+  const terms = use((s) => s.terms)
+  return ids?.slice(0, 5).map((id) => {
+    const t = terms[id]
+    return t && <button key={id} className="mk" data-open={id} aria-label={`${nameOf(t.cwd)}, ${doing(get(), id)}. ${status(t, Date.now())}`} onClick={() => look(id)}><Mark t={t} /></button>
+  })
 }
 
 function Folder({ path, name, l }: { path: string; name: string; l: number }) {
@@ -53,6 +78,7 @@ function Folder({ path, name, l }: { path: string; name: string; l: number }) {
           {root && <Tool label="New Folder…" icon={I.newFolder} data-nd={path} onClick={() => startMaking(true, path)} />}
           <Tool label="Open in Integrated Terminal" icon={I.term} data-term={path} onClick={() => openTerminal(path)} />
         </span>
+        <Marks path={path} />
       </div>
       {open && (
         <div className={`kids${lit ? ' act' : ''}`} style={level(l)}>

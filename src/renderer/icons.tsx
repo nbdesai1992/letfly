@@ -15,6 +15,7 @@ export const I = {
   right: svg(<path d="M6.5 4.5l4 4-4 4" />),
   down: svg(<path d="M4.5 6.5l4 4 4-4" />),
   up: svg(<path d="M4.5 10.5l4-4 4 4" />),
+  check: svg(<path d="M3 8.6l3.3 3.2L13 4.6" />),
   close: svg(<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />)
 }
 export const FILE: Record<Icon, ReactNode> = {

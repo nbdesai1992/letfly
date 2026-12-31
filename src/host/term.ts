@@ -4,11 +4,15 @@ import * as pty from 'node-pty'
 import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { Tracker, type Agent, type ClaudeEvent, type News } from '../core/agent'
+import { cut } from '../core/names'
+import { fitNote } from '../core/note'
 import type { CommandRecord, CreateOptions, TermInfo } from '../core/protocol'
 import { claudeLine } from '../core/paste'
 import { parse133, parse633, parse7, type Mark } from '../core/shellmarks'
 import { processCwd } from '../mac/cwd'
 import { Feeder, type Feedable } from './feeder'
+import { Follower } from './follow'
 
 export const SCROLLBACK = 10_000
 const HIGH = 1024 * 1024
@@ -32,6 +36,7 @@ export interface TermEvents {
   data(t: HostTerm, bytes: Uint8Array): void
   info(t: HostTerm, patch: Partial<TermInfo>): void
   bell(t: HostTerm): void
+  news(t: HostTerm, news: 'back' | 'ask'): void
   exit(t: HostTerm, code: number): void
 }
 
@@ -62,6 +67,7 @@ export class HostTerm implements Feedable {
   private waiters: (() => void)[] = []
   /** A window waiting for the screen to catch up. The program is held until it has. */
   private attaching: (() => void) | null = null
+  private leftAt: ReturnType<Terminal['registerMarker']> | null = null
   private poll: NodeJS.Timeout
   private gone = false
   /** The person asked for it to close, so nobody is waiting for its last words. */
@@ -69,6 +75,10 @@ export class HostTerm implements Feedable {
   private saidAt = 0
   private launch: string | undefined
   private launching: NodeJS.Timeout | null = null
+  private tracker = new Tracker()
+  private follow: Follower | null = null
+  private noting: NodeJS.Timeout | null = null
+  private closing_words: string | undefined
 
   constructor(
     opts: CreateOptions,
@@ -110,7 +120,10 @@ export class HostTerm implements Feedable {
       rows,
       createdAt: Date.now(),
       alt: false,
-      ready: !start.marks
+      ready: !start.marks,
+      agent: null,
+      rang: null,
+      resume: opts.resume ?? null
     }
     this.proc.onData((d) => this.take(d as unknown as Buffer))
     this.proc.onExit(({ exitCode }) => {
@@ -259,8 +272,14 @@ export class HostTerm implements Feedable {
     // Answers to programs' questions come from here and only here. The window stays quiet.
     this.screen.onData((d) => this.reply(d))
     this.screen.onBinary((d) => this.reply(Buffer.from(d, 'binary')))
-    this.screen.onTitleChange((title) => this.set({ title }))
-    this.screen.onBell(() => this.on.bell(this))
+    this.screen.onTitleChange((title) => {
+      this.set({ title })
+      if (this.tracker.agent?.approx) this.report(this.tracker.guess(title, Date.now()))
+    })
+    this.screen.onBell(() => {
+      this.on.bell(this)
+      this.report(this.tracker.bell(Date.now()))
+    })
     this.screen.buffer.onBufferChange((b) => this.set({ alt: b.type === 'alternate' }))
   }
 
@@ -283,7 +302,7 @@ export class HostTerm implements Feedable {
         this.commands.push({ at: Date.now(), text, code: null, ms: null })
         if (this.commands.length > 200) this.commands.shift()
       }
-      this.set({ running: text || this.info.running || 'running' })
+      this.set({ running: text || this.info.running || 'running', resume: null })
     } else if (m.kind === 'finished') {
       const last = this.commands.at(-1)
       if (last && last.ms === null) {
@@ -296,6 +315,8 @@ export class HostTerm implements Feedable {
       // A new prompt means whatever ran is over, even if nobody said so.
       const open = this.commands.at(-1)
       if (open && open.ms === null) open.ms = Date.now() - open.at
+      // Nothing runs behind a prompt, so a session that never said goodbye is over too.
+      if (this.tracker.gone()) this.report(null)
       this.set({ running: null, ready: true })
       // Not yet: until the shell listens for keys itself, the system keeps only the first 1,024 characters.
       if (this.launch !== undefined) this.launching ??= setTimeout(() => this.typeLaunch(), 500)
@@ -307,7 +328,78 @@ export class HostTerm implements Feedable {
     this.launching = null
     const cmd = this.launch
     this.launch = undefined
-    if (cmd !== undefined) this.reply(cmd + '\r')
+    if (cmd === undefined) return
+    // A first message given in the form is as good as typed.
+    this.tracker.typed('\r', Date.now())
+    this.reply(cmd + '\r')
+  }
+
+  // ---------------------------------------------------------------- what Claude is doing
+
+  /** One event from Claude Code, through its own hooks. */
+  event(e: ClaudeEvent): void {
+    const news = this.tracker.event(e, Date.now())
+    const a = this.tracker.agent
+    if (a?.file && this.follow?.path !== a.file) this.follow = new Follower(a.file, String(e.cwd ?? this.info.cwd))
+    if (!a) this.follow = null
+    const name = e.hook_event_name
+    this.closing_words = name === 'Stop' && typeof e.last_assistant_message === 'string' ? e.last_assistant_message : name === 'UserPromptSubmit' ? undefined : this.closing_words
+    this.note()
+    this.report(news)
+    // Its file can lag behind its events, so look now and again shortly.
+    this.noteSoon(name === 'PostToolUse' ? 1500 : 60)
+    if (name === 'Stop' || name === 'UserPromptSubmit') setTimeout(() => this.noteSoon(0), 1200).unref()
+  }
+
+  markAs(as: 'seen' | 'unread' | 'done'): void {
+    const now = Date.now()
+    if (as === 'seen' ? this.tracker.seen(now) : as === 'unread' ? this.tracker.unread(now) : as === 'done' && this.tracker.done(now)) this.report(null)
+  }
+
+  /** Types the command that picks an old session up again. Only at an empty prompt, and only on request. */
+  resume(): void {
+    const r = this.info.resume
+    if (!r || this.info.running || !/^[0-9a-f-]{36}$/i.test(r.session)) return
+    this.set({ resume: null })
+    this.reply(`claude --resume ${r.session}\r`)
+  }
+
+  private report(news: News): void {
+    this.set({ agent: this.tracker.agent, rang: this.tracker.rang })
+    if (news) this.on.news(this, news)
+  }
+
+  private noteSoon(ms: number): void {
+    if (this.noting || !this.follow) return
+    this.noting = setTimeout(() => {
+      this.noting = null
+      const f = this.follow
+      void f?.catchUp().then(() => {
+        if (this.gone || f !== this.follow) return
+        this.note()
+        this.report(null)
+      })
+    }, ms)
+    this.noting.unref()
+  }
+
+  private note(): void {
+    const a = this.tracker.agent
+    if (!a || !this.follow) return
+    const r = this.follow.reader
+    const raw = r.note(a.st, a.why, this.closing_words)
+    // A new request reaches us before it reaches the file.
+    if (a.st === 'work' && a.asked && cut(raw.next[0] ?? '', 30) !== cut(a.asked, 30)) raw.next = [a.asked, ...raw.next.slice(1)]
+    const note = a.asked || raw.done.length ? fitNote(raw) : null
+    const title = r.name() ?? a.title
+    if (JSON.stringify(note) !== JSON.stringify(a.note) || title !== a.title) this.tracker.tell({ note, title: title && cut(title, 40) })
+  }
+
+  /** What is worth knowing after the Mac restarts. */
+  memo(): { cwd: string; agent: Pick<Agent, 'session' | 'title'> | null } {
+    const a = this.tracker.agent
+    // A session nobody asked anything in has nothing to go back to.
+    return { cwd: this.info.cwd, agent: a?.asked && !a.approx ? { session: a.session, title: a.title } : this.info.resume }
   }
 
   /** For shells that do not report: see what is in front, and where the shell is. */
@@ -317,6 +409,9 @@ export class HostTerm implements Feedable {
       const front = this.proc.process
       this.set({ running: front && basename(front) !== this.info.shell && !front.startsWith('-') ? basename(front) : null })
     }
+    // Claude is in front and shows its title, but has told us nothing for a while. Its events are blocked.
+    const busy = this.commands.at(-1)
+    if (!this.tracker.agent && busy && busy.ms === null && Date.now() - busy.at > 8000 && /^[✳\u2800-\u28ff]/.test(this.info.title)) this.report(this.tracker.guess(this.info.title, Date.now()))
     if (!this.sawFolder && this.dirty) {
       const cwd = await processCwd(this.proc.pid)
       if (cwd && !this.sawFolder) this.set({ cwd })
@@ -340,14 +435,23 @@ export class HostTerm implements Feedable {
   // ---------------------------------------------------------------- what a window asks
 
   /** Everything needed to redraw this terminal exactly, then keep it up to date. */
-  attach(then: (snap: { cols: number; rows: number; data: string }) => void): void {
+  attach(then: (snap: { cols: number; rows: number; data: string; left: number | null }) => void): void {
     this.watched = false
     this.unacked = 0
     this.attaching = () => {
       this.watched = true
-      then({ cols: this.screen.cols, rows: this.screen.rows, data: this.snapshot() })
+      const b = this.screen.buffer.normal
+      const left = this.leftAt && !this.leftAt.isDisposed && this.leftAt.line >= 0 ? b.baseY + b.cursorY - this.leftAt.line : null
+      then({ cols: this.screen.cols, rows: this.screen.rows, data: this.snapshot(), left })
     }
     this.settle()
+  }
+
+  /** Remember this line. What comes after it is new. */
+  left(): void {
+    if (this.screen.buffer.active.type !== 'normal') return
+    this.leftAt?.dispose()
+    this.leftAt = this.screen.registerMarker(0) ?? null
   }
 
   detach(): void {
@@ -375,7 +479,9 @@ export class HostTerm implements Feedable {
   }
 
   write(data: string, raw = false): void {
-    if (typeof data === 'string') this.reply(raw ? Buffer.from(data, 'latin1') : data)
+    if (typeof data !== 'string') return
+    this.reply(raw ? Buffer.from(data, 'latin1') : data)
+    if (this.tracker.typed(data, Date.now())) this.report(null)
   }
 
   resize(cols: number, rows: number): void {
@@ -405,6 +511,7 @@ export class HostTerm implements Feedable {
   dispose(): void {
     clearInterval(this.poll)
     if (this.launching) clearTimeout(this.launching)
+    if (this.noting) clearTimeout(this.noting)
     this.feeder.drop(this)
     this.screen.dispose()
   }

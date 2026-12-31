@@ -1,10 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { onDesk } from '../core/desk'
 import { tilde } from '../core/names'
+import type { CommandRecord } from '../core/protocol'
+import { markOf } from '../core/turns'
 import { openTerminal } from './Explorer'
-import { Mark, doing } from './Desk'
+import { doing, Mark } from './Desk'
+import { Reminder } from './Summary'
 import { I } from './icons'
-import { addFolder, app, askClose, get, nameOf, newTerminal, removeFolder, set, startMaking, toBackground, toDesk, use, type Menu as MenuState } from './store'
+import { addFolder, app, askClose, get, markUnread, nameOf, newTerminal, removeFolder, set, startMaking, toBackground, toDesk, use, type Menu as MenuState } from './store'
 import { parent } from '../core/tree'
 
 type Item = { m: string; label: string; icon?: React.ReactNode; run: () => void } | null
@@ -26,12 +29,18 @@ function itemsFor(on: MenuState['on']): Item[] {
       null,
       { m: 'term', label: 'Open in Integrated Terminal', icon: I.term, run: () => openTerminal(parent(on.path)) }
     ]
-  if (on.kind === 'term')
+  if (on.kind === 'term') {
+    const t = get().terms[on.id]
+    const st = t?.agent?.st
     return [
       onDesk(get().desk, on.id) ? { m: 'tbg', label: 'Send to Background', run: () => toBackground(on.id) } : { m: 'tdesk', label: 'Put on Desk', run: () => toDesk(on.id) },
+      ...(st === 'read' || st === 'done' ? [{ m: 'tun', label: 'Mark as Unread', run: () => markUnread(on.id) }] : []),
+      ...(st === 'back' || st === 'read' ? [{ m: 'tdone', label: 'Mark as Done', run: () => app.mark(on.id, 'done') }] : []),
       null,
-      { m: 'tclose', label: 'Close Terminal', run: () => askClose(on.id) }
+      { m: 'tclose', label: t && ['work', 'ask'].includes(markOf(t)) ? 'Stop and Close' : 'Close Terminal', run: () => askClose(on.id) },
+      ...(t?.agent?.approx ? [null, { m: 'about', label: 'Status is approximate. Why?', run: () => set({ sheet: { kind: 'approx' } }) }] : [])
     ]
+  }
   return [{ m: 'add', label: 'Add Folder to Workspace…', run: () => void addFolder() }]
 }
 
@@ -144,6 +153,8 @@ function SettingsSheet() {
           </select>
         </label>
       </div>
+      <label className="ck"><input type="checkbox" id="s-notify" checked={s.notify} onChange={(e) => change({ notify: e.target.checked })} /><span>Notify me when a terminal needs me<br /><small>Only while you are in another app.</small></span></label>
+      <label className="ck"><input type="checkbox" id="s-badge" checked={s.badge} onChange={(e) => change({ badge: e.target.checked })} /><span>Count what is new on the Dock icon</span></label>
       <label className="ck"><input type="checkbox" id="s-meta" checked={s.optionIsMeta} onChange={(e) => change({ optionIsMeta: e.target.checked })} /><span>Option works as Meta<br /><small>Turn this off to type accents and symbols with Option.</small></span></label>
       <div className="btns"><button className="btn hi">Done</button></div>
     </form>
@@ -175,8 +186,21 @@ export function Sheet() {
   else if (sheet.kind === 'settings') body = <SettingsSheet />
   else if (sheet.kind === 'close') {
     const t = terms[sheet.id]
-    if (t) body = <Confirm title={`Close ${nameOf(t.cwd)}?`} body={<p>{t.running} is still running, and closing the terminal stops it.</p>} yes="Stop and Close" run={() => app.closeTerm(sheet.id)} />
-  } else if (sheet.kind === 'restart') {
+    if (t)
+      body = (
+        <Confirm title={`Close ${nameOf(t.cwd)}?`} yes="Stop and Close" run={() => app.closeTerm(sheet.id)}
+          body={<p>{t.agent ? `Claude is ${t.agent.st === 'work' ? 'still working' : t.agent.st === 'ask' ? 'waiting for you' : 'open'} here, and closing the terminal ends the session. The conversation is kept, and claude --resume opens it again.` : `${t.running} is still running, and closing the terminal stops it.`}</p>} />
+      )
+  } else if (sheet.kind === 'approx')
+    body = (
+      <form className="sheet" id="sheet" onSubmit={(e) => (e.preventDefault(), set({ sheet: null }))}>
+        <h2>Status is approximate here</h2>
+        <p>Claude Code usually tells Letfly when it starts, finishes or needs you. In this session it does not, most likely because a company policy or a setting turns hooks off.</p>
+        <p>Letfly is going by the window title and the bell instead. It can tell working from finished, but not when Claude needs you.</p>
+        <div className="btns"><button className="btn hi">OK</button></div>
+      </form>
+    )
+  else if (sheet.kind === 'restart') {
     const all = (silent[sheet.id] ?? []).filter((id) => terms[id])
     if (all.length)
       body = (
@@ -227,4 +251,60 @@ export function Tip() {
     if (b && tip) b.style.left = `${Math.max(8, Math.min(tip.x, innerWidth - b.offsetWidth - 8))}px`
   }, [tip])
   return tip ? <div className="tip" id="tip" ref={box} style={{ left: tip.x, top: tip.y }}>{tip.text}</div> : null
+}
+
+/** Point at any terminal to be reminded what it is about, without opening it. */
+export function Card() {
+  const [at, setAt] = useState<{ id: string; x: number; y: number; below: boolean } | null>(null)
+  const [last, setLast] = useState<CommandRecord[]>([])
+  const t = use((s) => (at ? s.terms[at.id] : undefined))
+  const home = use((s) => s.home)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let timer = 0
+    let over: HTMLElement | null = null
+    const hide = (): void => {
+      clearTimeout(timer)
+      over = null
+      setAt(null)
+    }
+    const show = (el: HTMLElement): void => {
+      const id = el.dataset.id ?? el.dataset.open
+      const s = get()
+      if (!id || !s.terms[id] || !el.isConnected || s.drag || s.menu || s.sheet) return
+      const r = el.getBoundingClientRect()
+      const bar = !!el.closest('.strip')
+      setLast([])
+      if (!s.terms[id].agent) void app.commands(id).then((c) => setLast(c.slice(-3)))
+      setAt({ id, x: bar ? r.left : (document.getElementById('side')?.getBoundingClientRect().right ?? r.right) + 8, y: bar ? r.bottom + 9 : r.top - 6, below: bar })
+    }
+    const point = (e: PointerEvent): void => {
+      const el = (e.target as HTMLElement).closest?.<HTMLElement>('.row, .mk, .strip [data-open]') ?? null
+      if (el === over) return
+      hide()
+      over = el
+      if (el) timer = window.setTimeout(() => show(el), 350)
+    }
+    const focus = (e: FocusEvent): void => {
+      const el = e.target as HTMLElement
+      if (el.matches?.('.row:focus-visible')) show(el)
+    }
+    document.addEventListener('pointerover', point)
+    document.addEventListener('focusin', focus)
+    for (const k of ['pointerdown', 'contextmenu', 'keydown'] as const) document.addEventListener(k, hide, true)
+    return () => {
+      hide()
+      document.removeEventListener('pointerover', point)
+      document.removeEventListener('focusin', focus)
+      for (const k of ['pointerdown', 'contextmenu', 'keydown'] as const) document.removeEventListener(k, hide, true)
+    }
+  }, [])
+  useLayoutEffect(() => {
+    const b = box.current
+    if (!b || !at) return
+    b.style.left = `${Math.min(at.x, innerWidth - b.offsetWidth - (at.below ? 26 : 8))}px`
+    b.style.top = `${Math.max(8, Math.min(at.y, innerHeight - b.offsetHeight - 10))}px`
+  }, [at, t, last])
+  if (!at || !t) return null
+  return <div className="card" id="card" ref={box}><Reminder t={t} where={tilde(t.cwd, home)} last={last} /></div>
 }

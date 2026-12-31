@@ -1,17 +1,37 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isFull } from '../core/desk'
-import { inside, tilde, under } from '../core/names'
+import { cut, inside, tilde, under } from '../core/names'
+import { brief, clock, markOf, type Mark as Kind } from '../core/turns'
 import { I } from './icons'
-import { get, nameOf, newTerminal, hereOr, set, split, swapIn, toBackground, toDesk, use, type State, type Term } from './store'
+import { Summary } from './Summary'
+import { Trace } from './Trace'
+import { get, nameOf, newTerminal, hereOr, set, split, swapIn, app, markUnread, toBackground, toDesk, toggleTrace, use, type State, type Term } from './store'
 import { views } from './views'
 
-export const busy = (t: Term): 'work' | 'idle' => (t.running ? 'work' : 'idle')
-export const Mark = ({ t }: { t: Term }) => <i className={`m ${busy(t)}`} data-mark={t.id} />
+export const Mark = ({ t }: { t: Term }) => <i className={`m ${markOf(t)}`} data-mark={t.id} />
+
+const TAG: Partial<Record<Kind, string>> = { back: 'Finished', ask: 'Needs you' }
+export const Tag = ({ t }: { t: Term }) => (TAG[markOf(t)] ? <em className={`tag ${markOf(t)}`}>{TAG[markOf(t)]}</em> : null)
+
+/** Pulses for a moment when something comes back, so the eye finds it. */
+export function usePing(st: Kind): boolean {
+  const was = useRef(st)
+  const [ping, setPing] = useState(false)
+  useEffect(() => {
+    const came = was.current !== st && (st === 'back' || st === 'ask') && was.current !== 'read'
+    was.current = st
+    if (!came) return setPing(false)
+    setPing(true)
+    const t = setTimeout(() => setPing(false), 2800)
+    return () => clearTimeout(t)
+  }, [st])
+  return ping
+}
 
 let made: { from: State['terms']; lines: Record<string, string> } | null = null
 /** The line under a terminal's name. Worked out once for all of them, whenever one changes. */
 export function doing(s: State, id: string): string {
-  if (made?.from !== s.terms) made = { from: s.terms, lines: under(Object.values(s.terms)) }
+  if (made?.from !== s.terms) made = { from: s.terms, lines: under(Object.values(s.terms).map((t) => (t.agent ? { ...t, running: t.agent.title ?? 'Claude Code' } : t))) }
   return made!.lines[id] ?? ''
 }
 
@@ -69,20 +89,31 @@ function Pane({ id, over, grow }: { id: string; over?: boolean; grow: number }) 
   const root = use((s) => (s.terms[id] ? inside(s.terms[id]!.cwd, s.roots, s.home) : null))
   const finding = use((s) => s.find === id)
   const silent = use((s) => !!s.silent[id])
+  const traced = use((s) => s.traced.includes(id))
+  const now = use((s) => s.now)
+  const ping = usePing(t ? markOf(t) : 'idle')
   const to = use((s) => (s.drag?.to?.kind === 'pane' && s.drag.to.target === id ? s.drag.to.edge : null))
   const what = use((s) => doing(s, id))
   const swaps = use((s) => !!s.drag && s.desk.cols.some((c) => c.includes(s.drag!.id)))
   if (!t) return null
+  const st = markOf(t)
   const says = { l: 'Put on the left', r: 'Put on the right', t: 'Put above', b: 'Put below', c: swaps ? 'Swap places' : `Swap in. ${nameOf(t.cwd)} goes to the background` }
   return (
-    <article className={`pane${focused ? ' focus' : ''}`} data-pane={id} data-st={busy(t)} style={{ flexGrow: grow }}>
-      <header className="ph" data-id={id}>
+    <article className={`pane${focused ? ' focus' : ''}`} data-pane={id} data-st={st} style={{ flexGrow: grow }}>
+      <header className={`ph${ping ? ' ping' : ''}`} data-id={id}>
         <Mark t={t} />
         <div className="t">
-          <b title={tilde(t.cwd, home)}>{nameOf(t.cwd)}{root && <i> in {root}</i>}</b>
-          <small><span className="tk" title={what}>{what}</span></small>
+          <b title={tilde(t.cwd, home)}>{nameOf(t.cwd)}{root && <i> in {root}</i>} <Tag t={t} /></b>
+          <small><span className="tk" title={t.agent?.asked ? `You asked at ${clock(t.agent.askedAt!)}. ${cut(t.agent.asked, 300)}` : what}>{what}</span><span className="stt">{brief(t, now)}</span></small>
         </div>
         <div className="acts">
+          {t.agent?.st === 'read' && (
+            <>
+              <button className="minor" data-act="unread" onClick={() => markUnread(id)}>Mark unread</button>
+              <button className="minor" data-act="done" onClick={() => app.mark(id, 'done')}>Done</button>
+            </>
+          )}
+          <button data-act="trace" aria-pressed={traced} data-tt="What was asked and what was done" onClick={() => toggleTrace(id)}>Trace</button>
           {over ? (
             <>
               <button data-act="desk" onClick={() => toDesk(id)}>Put on desk</button>
@@ -102,7 +133,14 @@ function Pane({ id, over, grow }: { id: string; over?: boolean; grow: number }) 
           <button className="link" data-restart={id} onClick={() => set({ sheet: { kind: 'restart', id } })}>Restart…</button>
         </div>
       )}
-      <Screen id={id} />
+      {t.resume && !t.running && (
+        <div className="quiet" role="status">
+          <span>Claude was here{t.resume.title ? `: ${t.resume.title}` : ''}</span>
+          <button className="link" data-resume={id} data-tt="Opens the same conversation again" onClick={() => app.resume(id)}>Resume</button>
+        </div>
+      )}
+      {t.agent?.note && <Summary t={t} />}
+      {traced ? <Trace t={t} /> : <Screen id={id} />}
       {finding && <Find id={id} />}
       {to && <div className={`drop ${to}`}>{says[to]}</div>}
       {pick && !over && (

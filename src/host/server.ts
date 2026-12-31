@@ -25,6 +25,8 @@ export interface HostConfig {
   binDir: string
   /** Folder with the settings Claude Code is given for a session in our terminals. */
   claudeDir: string
+  /** Tests can ask to see events as they arrive. */
+  raw?: boolean
 }
 
 /** What a host leaves on disk so the app can find it again. */
@@ -137,13 +139,11 @@ export class HostServer {
       res.end()
       if (!term || req.headers['x-letfly-key'] !== term.key) return
       try {
-        this.onEvent(term, JSON.parse(Buffer.concat(parts).toString('utf8')) as Record<string, unknown>)
+        const event = JSON.parse(Buffer.concat(parts).toString('utf8')) as Record<string, unknown>
+        if (this.cfg.raw) this.tell({ t: 'agent', id: term.info.id, event })
+        term.event(event)
       } catch {}
     })
-  }
-
-  private onEvent(term: HostTerm, event: Record<string, unknown>): void {
-    this.tell({ t: 'agent', id: term.info.id, event })
   }
 
   // ---------------------------------------------------------------- clients
@@ -238,6 +238,15 @@ export class HostServer {
       case 'clear':
         term?.clear()
         break
+      case 'left':
+        term?.left()
+        break
+      case 'mark':
+        term?.markAs(m.as)
+        break
+      case 'resume':
+        term?.resume()
+        break
       case 'theme':
         this.colors = { fg: m.fg, bg: m.bg, cursor: m.cursor }
         break
@@ -268,11 +277,12 @@ export class HostServer {
       },
       info: (x, patch) => this.tell({ t: 'info', id: x.info.id, patch }),
       bell: (x) => this.tell({ t: 'bell', id: x.info.id }),
+      news: (x, news) => this.tell({ t: 'news', id: x.info.id, news }),
       exit: (x, code) => {
         this.terms.delete(x.info.id)
         this.writeRecord()
         for (const c of this.clients) c.watching.delete(x.info.id)
-        rmSync(join(this.savedDir, `${x.info.id}.txt`), { force: true })
+        for (const kind of ['txt', 'json']) rmSync(join(this.savedDir, `${x.info.id}.${kind}`), { force: true })
         this.tell({ t: 'exit', id: x.info.id, code })
         x.dispose()
         this.maybeLeave()
@@ -284,8 +294,17 @@ export class HostServer {
     return t
   }
 
+  private memos = new Map<string, string>()
+
   private saveScreens(): void {
     for (const [id, t] of this.terms) {
+      const memo = JSON.stringify(t.memo())
+      if (memo !== this.memos.get(id)) {
+        this.memos.set(id, memo)
+        try {
+          writeWhole(join(this.savedDir, `${id}.json`), memo)
+        } catch {}
+      }
       if (!t.dirty) continue
       t.dirty = false
       try {

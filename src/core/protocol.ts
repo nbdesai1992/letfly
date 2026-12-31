@@ -1,3 +1,4 @@
+import type { Agent } from './agent'
 /**
  * Messages between the app and the terminal host.
  *
@@ -33,6 +34,17 @@ export interface TermInfo {
   alt: boolean
   /** True once the shell has loaded the person's files and shown a prompt. */
   ready: boolean
+  /** The Claude Code session in it, if there is one. */
+  agent: Agent | null
+  /** When a plain program rang the bell, until you look. */
+  rang: number | null
+  /** A Claude session that was here before the Mac restarted, and can be picked up again. */
+  resume: Resume | null
+}
+
+export interface Resume {
+  session: string
+  title: string | null
 }
 
 export interface CreateOptions {
@@ -47,6 +59,7 @@ export interface CreateOptions {
   claude?: string
   /** Old text to show above a fresh shell, after a reboot. */
   restore?: string
+  resume?: Resume
 }
 
 export type ToHost =
@@ -61,6 +74,12 @@ export type ToHost =
   | { t: 'ack'; id: string; bytes: number }
   | { t: 'close'; id: string }
   | { t: 'clear'; id: string }
+  /** The person was reading here, and now looks elsewhere. */
+  | { t: 'left'; id: string }
+  /** The person read it, or marked it by hand. */
+  | { t: 'mark'; id: string; as: 'seen' | 'unread' | 'done' }
+  /** Pick up the Claude session that was here. Only ever sent because someone clicked. */
+  | { t: 'resume'; id: string }
   | { t: 'theme'; fg: string; bg: string; cursor: string }
   | { t: 'commands'; rq: number; id: string }
   | { t: 'retire' }
@@ -80,11 +99,15 @@ export type FromHost =
   | { t: 'refused'; reason: string }
   | { t: 'created'; re: number; info: TermInfo }
   | { t: 'failed'; re: number; error: string }
-  | { t: 'snapshot'; id: string; n?: number; cols: number; rows: number; data: string }
+  /** `left` is how many lines have come since the person stopped looking. */
+  | { t: 'snapshot'; id: string; n?: number; cols: number; rows: number; data: string; left?: number | null }
   | { t: 'info'; id: string; patch: Partial<TermInfo> }
   | { t: 'bell'; id: string }
   | { t: 'exit'; id: string; code: number }
+  /** An event as Claude Code sent it. Only for tests, and only when they ask for it. */
   | { t: 'agent'; id: string; event: Record<string, unknown> }
+  /** It just finished, or just started to need someone. */
+  | { t: 'news'; id: string; news: 'back' | 'ask' }
   | { t: 'commands'; re: number; list: CommandRecord[] }
 
 const enc = new TextEncoder()

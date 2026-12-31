@@ -5,8 +5,9 @@ import { commandFor } from '../core/keys'
 import { startDragging } from './drag'
 import { Stage } from './Desk'
 import { Explorer } from './Explorer'
-import { Ghost, listenForMenus, Menu, Sheet, Tip } from './Overlays'
-import { Bar, Rail, Terms } from './Side'
+import { Card, Ghost, listenForMenus, Menu, Sheet, Tip } from './Overlays'
+import { pretendFront, startWatching } from './eyes'
+import { Bar, Next, Rail, Terms } from './Side'
 import { app, begin, get, look, newTerminal, run, set, subscribe, toBackground, toDesk, use } from './store'
 import { startViews, syncViews, views } from './views'
 
@@ -19,13 +20,14 @@ function App() {
       <Bar />
       <div className="main">
         <Rail />
-        {side && <aside className="side" id="side">{side === 'terms' ? <Terms /> : <Explorer />}</aside>}
+        {side && <aside className="side" id="side"><Next />{side === 'terms' ? <Terms /> : <Explorer />}</aside>}
         <Stage />
       </div>
       <Sheet />
       <Menu />
       <Ghost />
       <Tip />
+      <Card />
       {note && <div className="note" role="status">{note}<button className="link" onClick={() => set({ note: null })}>OK</button></div>}
     </div>
   )
@@ -52,6 +54,7 @@ void begin().then(({ test }) => {
   let was = get().settings
   syncViews()
   startDragging()
+  startWatching()
   listenForMenus()
   createRoot(document.getElementById('root')!).render(<App />)
   subscribe(() => {
@@ -61,5 +64,5 @@ void begin().then(({ test }) => {
     }
   })
   // For the app's own tests, which read terminals and state directly.
-  if (test) Object.assign(window, { lf: { get, set, views, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
+  if (test) Object.assign(window, { lf: { get, set, views, pretendFront, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
 })

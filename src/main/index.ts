@@ -1,17 +1,20 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell, systemPreferences } from 'electron'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { BRAND } from '../brand'
 import type { AppEvent } from '../core/bridge'
 import type { Command } from '../core/keys'
+import { folderName } from '../core/names'
 import { Restarts } from '../core/steady'
-import type { TermInfo, ToHost } from '../core/protocol'
+import { queue } from '../core/turns'
+import type { Resume, TermInfo, ToHost } from '../core/protocol'
 import { MIN_HEIGHT, MIN_WIDTH, readState, restartedLine, type AppState } from '../core/state'
 import { list, make, openOutside, Watch } from './files'
 import { Hosts, sourceOf } from './hosts'
 import { buildMenu } from './menu'
 import { Store } from './store'
+import { readTrace } from './trace'
 
 const TEST = !!process.env.LETFLY_TEST
 if (process.env.LETFLY_DATA) app.setPath('userData', process.env.LETFLY_DATA)
@@ -29,6 +32,10 @@ let win: BrowserWindow | null = null
 const tell = (e: AppEvent): void => {
   if (win && !win.isDestroyed()) win.webContents.send('event', e)
 }
+/** Tests check what would have opened, without opening it on someone's screen. */
+const opened: string[] = []
+if (TEST) Object.assign(globalThis, { letflyOpened: opened })
+
 const watcher = new Watch((dir) => tell({ t: 'files', dir }))
 
 hosts.onData = (id, bytes) => {
@@ -38,11 +45,38 @@ hosts.onMessage = (m) => {
   if (m.t === 'info') {
     if (m.patch.cwd !== undefined) remember(m.id, { cwd: m.patch.cwd })
     tell(m)
+    if ('agent' in m.patch || 'rang' in m.patch) count()
   } else if (m.t === 'exit') {
     forget([m.id])
     tell(m)
+    count()
+  } else if (m.t === 'news') {
+    if (m.news === 'ask') notify(m.id)
   } else if (m.t === 'snapshot' || m.t === 'bell') tell(m)
 }
+
+/** How many terminals are new, on the Dock icon. */
+function count(): void {
+  const n = store.state.settings.badge ? queue(hosts.terms).length : 0
+  app.dock?.setBadge(n ? String(n) : '')
+}
+
+/** Only for a terminal that needs you, and only when you are somewhere else. */
+function notify(id: string): void {
+  const t = hosts.terms.find((x) => x.id === id)
+  if (!t || !store.state.settings.notify || (win?.isFocused() && !TEST)) return
+  const title = `${folderName(t.cwd, home)} needs you`
+  const body = t.agent?.why ?? ''
+  if (TEST) return void opened.push(`note: ${title}. ${body}`)
+  const n = new Notification({ title, body })
+  n.on('click', () => {
+    openWindow()
+    app.focus({ steal: true })
+    tell({ t: 'show', id })
+  })
+  n.show()
+}
+
 hosts.onJoin = (h) => {
   if (colors) h.send({ t: 'theme', ...colors })
 }
@@ -91,17 +125,31 @@ async function bringBack(only?: string[]): Promise<TermInfo[]> {
     missing.map(async ([id, t]) => {
       const file = join(data, 'screens', `${id}.txt`)
       const old = existsSync(file) ? readFileSync(file, 'utf8') : ''
-      return hosts.create({ id, cwd: t.cwd, cols: 100, rows: 30, shell: store.state.settings.shell || undefined, restore: old + restartedLine(new Date()) }).catch(() => null)
+      const memo = readMemo(join(data, 'screens', `${id}.json`))
+      return hosts.create({ id, cwd: memo.cwd ?? t.cwd, resume: memo.agent, cols: 100, rows: 30, shell: store.state.settings.shell || undefined, restore: old + restartedLine(new Date()) }).catch(() => null)
     })
   )
   return back.filter((t) => t !== null)
+}
+
+/** What the host noted about a terminal, which may be newer than what we knew. */
+function readMemo(file: string): { cwd?: string; agent?: Resume } {
+  try {
+    const m = JSON.parse(readFileSync(file, 'utf8')) as { cwd?: unknown; agent?: { session?: unknown; title?: unknown } | null }
+    return {
+      ...(typeof m.cwd === 'string' && existsSync(m.cwd) ? { cwd: m.cwd } : {}),
+      ...(typeof m.agent?.session === 'string' ? { agent: { session: m.agent.session, title: typeof m.agent.title === 'string' ? m.agent.title : null } } : {})
+    }
+  } catch {
+    return {}
+  }
 }
 
 /** Saved text of terminals nobody remembers any more. */
 function forgetOldText(): void {
   const dir = join(data, 'screens')
   if (!existsSync(dir)) return
-  for (const f of readdirSync(dir)) if (!store.state.terms[f.replace(/\.txt.*$/, '')]) rmSync(join(dir, f), { force: true })
+  for (const f of readdirSync(dir)) if (!store.state.terms[f.replace(/\.(txt|json).*$/, '')]) rmSync(join(dir, f), { force: true })
 }
 
 // ------------------------------------------------------------------ what the interface may ask
@@ -109,13 +157,14 @@ function forgetOldText(): void {
 ipcMain.handle('start', async () => {
   for (const t of hosts.terms) if (!store.state.terms[t.id]) remember(t.id, { cwd: t.cwd, shell: t.shell })
   const silent = hosts.waiting().filter((id) => store.state.terms[id])
-  const unheard = silent.map((id): TermInfo => ({ id, pid: 0, shell: store.state.terms[id]!.shell, cwd: store.state.terms[id]!.cwd, title: '', running: null, last: null, lastCode: null, cols: 100, rows: 30, createdAt: 0, alt: false, ready: false }))
+  const unheard = silent.map((id): TermInfo => ({ id, pid: 0, shell: store.state.terms[id]!.shell, cwd: store.state.terms[id]!.cwd, title: '', running: null, last: null, lastCode: null, cols: 100, rows: 30, createdAt: 0, alt: false, ready: false, agent: null, rang: null, resume: null }))
   return { state: store.state, terms: [...hosts.terms, ...unheard], silent, home, shells: shells(), test: TEST }
 })
 ipcMain.on('save', (_e, patch: Partial<AppState>) => {
   // Read it the way a file would be read, so a mistake in the interface cannot be saved.
   const clean = readState({ ...store.state, ...patch })
   store.set({ roots: clean.roots, open: clean.open, side: clean.side, desk: clean.desk, settings: clean.settings, terms: { ...clean.terms } })
+  if (patch.settings) count()
 })
 ipcMain.handle('create', async (_e, o: { id: string; cwd: string; claude?: string; task?: string }) => {
   const info = await hosts.create({ id: o.id, cwd: o.cwd, claude: o.claude, cols: 100, rows: 30, shell: store.state.settings.shell || undefined })
@@ -124,6 +173,11 @@ ipcMain.handle('create', async (_e, o: { id: string; cwd: string; claude?: strin
 })
 ipcMain.on('host', (_e, m: Extract<ToHost, { id: string }>) => hosts.of(m.id)?.send(m))
 ipcMain.on('restart', (_e, id: string) => hosts.restart(id))
+ipcMain.handle('trace', (_e, id: string) => {
+  const t = hosts.terms.find((x) => x.id === id)
+  // Only ever the file that the terminal's own session named.
+  return t?.agent?.file ? readTrace(t.agent.file, t.cwd) : null
+})
 ipcMain.handle('commands', (_e, id: string) => hosts.of(id)?.commands(id) ?? [])
 let colors: { fg: string; bg: string; cursor: string } | null = null
 ipcMain.on('theme', (_e, c: { fg: string; bg: string; cursor: string }) => {
@@ -133,9 +187,6 @@ ipcMain.on('theme', (_e, c: { fg: string; bg: string; cursor: string }) => {
 ipcMain.handle('list', (_e, dir: string) => list(dir))
 ipcMain.on('watch', (_e, dirs: string[]) => watcher.set(dirs))
 ipcMain.handle('make', (_e, dir: string, name: string, folder: boolean) => make(dir, name, folder))
-/** Tests check what would have opened, without opening it on someone's screen. */
-const opened: string[] = []
-if (TEST) Object.assign(globalThis, { letflyOpened: opened })
 ipcMain.on('open-outside', (_e, p: string) => void (TEST ? opened.push(p) : openOutside(p)))
 ipcMain.on('open-link', (_e, url: string) => {
   if (/^(https?|mailto):/i.test(url)) void (TEST ? opened.push(url) : shell.openExternal(url))
@@ -262,5 +313,6 @@ void app.whenReady().then(async () => {
   }
   found = true
   openWindow()
+  count()
   hosts.prepare()
 })

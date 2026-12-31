@@ -17,7 +17,7 @@ export function tilde(path: string, home: string): string {
 export function rootOf(path: string, roots: string[]): string | null {
   const p = trim(path)
   let best: string | null = null
-  for (const r of roots) if ((p === trim(r) || p.startsWith(trim(r) + '/')) && (!best || r.length > best.length)) best = r
+  for (const r of roots) if ((p === trim(r) || p.startsWith(trim(r) === '/' ? '/' : trim(r) + '/')) && (!best || r.length > best.length)) best = r
   return best
 }
 

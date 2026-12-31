@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ago, cut, folderName, inside, rootOf, tilde, under, type Named } from './names'
-import { arrange, badName, baseName, iconFor, join, litFolder, parent, wouldRun } from './tree'
+import { arrange, badName, baseName, iconFor, join, litFolder, parent, rowFor, wouldRun } from './tree'
 import { claudeLine, safePaste, shellArg, shellPath, shellPaths } from './paste'
 import { freshState, readState, restartedLine } from './state'
 import { commandFor, SHORTCUTS, type Command, type Key } from './keys'
@@ -106,7 +106,7 @@ describe('saved state', () => {
     const s = readState({ roots: ['/a', 5, '/a', 'relative'], side: 'what', settings: { fontSize: 999, optionIsMeta: 'yes' }, window: { width: 3 }, desk: { cols: ['x', ['a', 2]], split: { x: 9 } }, terms: { a: { cwd: '/x' }, b: 7 } })
     expect(s.roots).toEqual(['/a'])
     expect(s.side).toBe('terms')
-    expect(s.settings).toEqual({ fontSize: 28, shell: '', optionIsMeta: true })
+    expect(s.settings).toEqual({ fontSize: 28, shell: '', optionIsMeta: true, notify: true, badge: true })
     expect(s.window.width).toBe(1100)
     expect(s.desk.cols).toEqual([['a']])
     expect(s.desk.split.x).toBe(0.8)
@@ -139,6 +139,18 @@ describe('shortcuts', () => {
     const seen = new Set(Object.values(SHORTCUTS).map((s) => s.show))
     expect(seen.size).toBe(Object.keys(SHORTCUTS).length)
     for (const [name, s] of Object.entries(SHORTCUTS)) expect(commandFor(key(s.code, { meta: !s.ctrl, ctrl: !!s.ctrl, shift: !!s.shift }))).toBe(name as Command)
+  })
+})
+
+describe('where a terminal shows in the folder tree', () => {
+  it('is the deepest folder you can see on the way to it', () => {
+    const roots = ['/w/blog', '/w/shop']
+    expect(rowFor('/w/blog/a/b', roots, [])).toBe('/w/blog')
+    expect(rowFor('/w/blog/a/b', roots, ['/w/blog'])).toBe('/w/blog/a')
+    expect(rowFor('/w/blog/a/b', roots, ['/w/blog', '/w/blog/a'])).toBe('/w/blog/a/b')
+    expect(rowFor('/w/blog', roots, ['/w/blog'])).toBe('/w/blog')
+    expect(rowFor('/elsewhere', roots, [])).toBeNull()
+    expect(rowFor('/etc/x', ['/'], ['/'])).toBe('/etc')
   })
 })
 
