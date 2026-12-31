@@ -75,7 +75,7 @@ const bend = (name: string): void => {
   files.set(name, f)
 }
 const place = (): string => join(dir, 'Applications/Letfly.app')
-const version = (at = place()): string => execFileSync('/usr/bin/defaults', ['read', join(at, 'Contents/Info'), 'CFBundleShortVersionString'], { encoding: 'utf8' }).trim()
+const version = (at = place()): string => execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', join(at, 'Contents/Info.plist')], { encoding: 'utf8' }).trim()
 const whole = (at = place()): void => void execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', at], { stdio: 'ignore' })
 const updater = (more: object = {}): Updater => new Updater({ from, key: mine.publicKey, arch: 'arm64', have: '0.1.0', bundle: place(), dir: join(dir, 'home/updates'), ...more })
 const beside = (): string[] => readdirSync(join(dir, 'Applications')).sort()
@@ -251,6 +251,17 @@ describe('the install line', () => {
     expect(version()).toBe('0.1.0')
     whole()
     expect(beside()).toEqual(['Letfly.app'])
+  })
+  it('does not go back to an older version by itself', async () => {
+    makeApp(place(), '0.10.0')
+    publish('0.9.0')
+    const r = await sh()
+    expect(r.out).toContain('you have 0.10.0, which is newer than 0.9.0')
+    expect(r.code).toBe(1)
+    expect(version()).toBe('0.10.0')
+    // The same one again is a repair.
+    publish('0.10.0')
+    expect((await sh()).code).toBe(0)
   })
   it('does nothing at all when only part of the script arrives', async () => {
     publish('0.2.0')

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { PROTOCOL, FrameReader, frameData, frameJson, type CreateOptions, type FromHost, type ToHost, type Touched } from '../core/protocol'
 import { BEAT } from '../core/steady'
+import { describe } from '../core/trouble'
 import { safeVars } from '../core/workspace'
 import { hangUp } from './client'
 import { Feeder } from './feeder'
@@ -185,7 +186,7 @@ export class HostServer {
           this.handle(c, f.msg)
         } catch (e) {
           // Trouble with one terminal must never disconnect the rest.
-          console.error(`${f.msg?.t} failed: ${e instanceof Error ? e.message : 'unknown'}`)
+          console.error(describe(e) ?? '')
         }
       }
     })
@@ -305,7 +306,7 @@ export class HostServer {
     const key = randomBytes(12).toString('hex')
     const s = shellStart(shell, this.cfg.shellDir, nonce, this.cfg.binDir, process.env)
     const picked: Record<string, string> = opts.env?.bin ? { LETFLY_ENV: opts.env.bin, LETFLY_ENV_SET: Object.entries(opts.env.set).map(([k, v]) => `${k}=${v}`).join('\n') } : {}
-    const env = { ...baseEnv(process.env, this.cfg.version), ...safeVars(opts.vars ?? {}).vars, ...picked, SHELL: shell, LETFLY_TERM: opts.id, LETFLY_EVENTS: this.eventsPath, LETFLY_KEY: key, LETFLY_CLAUDE: this.cfg.claudeDir, ...s.env }
+    const env = { ...safeVars(opts.vars ?? {}).vars, ...baseEnv(process.env, this.cfg.version), ...picked, SHELL: shell, LETFLY_TERM: opts.id, LETFLY_EVENTS: this.eventsPath, LETFLY_KEY: key, LETFLY_CLAUDE: this.cfg.claudeDir, ...s.env }
     const t = new HostTerm({ ...opts, cwd }, { shell, args: s.args, env, nonce, key, marks: s.marks }, this.feeder, {
       data: (x, bytes) => {
         const f = frameData(x.info.id, bytes)

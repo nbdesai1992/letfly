@@ -132,8 +132,15 @@ describe('a very long file', () => {
   it('is read in a moment, whatever is in it', () => {
     const t = performance.now()
     const deep = Array.from({ length: 30 }, (_, i) => `${'  '.repeat(i)}- x`).join('\n')
-    for (const text of [`- a\n${'\n'.repeat(100_000)}  b`, `- a\n${'\n'.repeat(100_000)}b`, '- a\n\n'.repeat(20_000), deep, '> '.repeat(5000), '['.repeat(20_000), '`'.repeat(20_000)]) markdown(text)
+    for (const text of [`- a\n${'\n'.repeat(100_000)}  b`, `- a\n${'\n'.repeat(100_000)}b`, '- a\n\n'.repeat(20_000), deep, '> '.repeat(5000), '['.repeat(20_000), '`'.repeat(20_000), `# ${' '.repeat(20_000)}\u2028x`, `# ${'# '.repeat(20_000)}x`, `a|b\n${'- '.repeat(20_000)}x`]) markdown(text)
     expect(performance.now() - t).toBeLessThan(1500)
+    // Whatever a file repeats, up to the largest that is drawn.
+    for (const bit of ['h', '*a', '_a_ ', '[a](', '![', '<a', '`a', '~~a', '\\\n', 'http://a ', '**a', '- ', '> - ', '|', '# ', '  \n', '1. ', '\u2028']) {
+      const from = performance.now()
+      markdown(bit.repeat(Math.floor(1_000_000 / bit.length)))
+      expect(performance.now() - from, bit).toBeLessThan(2500)
+    }
+    expect(['# A #', '# A#', '#', '## B ##  ', '# # #', '#C'].map((l) => markdown(l)[0])).toEqual([{ t: 'h', level: 1, of: [{ t: 'text', text: 'A' }] }, { t: 'h', level: 1, of: [{ t: 'text', text: 'A#' }] }, { t: 'h', level: 1, of: [] }, { t: 'h', level: 2, of: [{ t: 'text', text: 'B' }] }, { t: 'h', level: 1, of: [{ t: 'text', text: '#' }] }, { t: 'p', of: [{ t: 'text', text: '#C' }] }])
     expect(markdown('- a\n\n\n  b\n\nc')).toHaveLength(2)
   })
 })

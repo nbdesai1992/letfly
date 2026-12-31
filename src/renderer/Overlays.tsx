@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { onDesk } from '../core/desk'
 import { tilde } from '../core/names'
 import type { CommandRecord } from '../core/protocol'
@@ -10,7 +10,7 @@ import type { FolderInfo } from '../main/folders'
 import { openFile, saveAllAndQuit, saveThen, shut, stopEditing } from './opened'
 import { Reminder } from './Summary'
 import { I } from './icons'
-import { addFolder, app, askClose, folderInfo, folderSettings, get, markUnread, nameOf, newTerminal, removeFolder, say, set, startAll, startMaking, switchEnv, toBackground, toDesk, use, type Menu as MenuState } from './store'
+import { addFolder, app, askClose, folderInfo, folderSettings, namesIn, get, markUnread, nameOf, newTerminal, removeFolder, say, set, startAll, startMaking, switchEnv, toBackground, toDesk, use, type Menu as MenuState } from './store'
 import { parent } from '../core/tree'
 
 type Item = { m: string; label: string; icon?: React.ReactNode; run: () => void } | null
@@ -57,7 +57,7 @@ function EnvMenu({ id, folder }: { id: string; folder: FolderInfo }) {
   const a = t.agent
   const busy = a ? ['work', 'ask'].includes(a.st) || !!a.behind : !!t.running
   // It may still have the one from a folder it has since left.
-  const here = !t.env?.at || t.env.at === folder.path || !t.env.id.startsWith('venv:')
+  const here = !t.env?.at || t.env.at === folder.path || !t.env.inside
   const now = here ? (t.env?.id ?? 'login') : ''
   const pick = (to: { env?: string; file?: string | null }): void => {
     set({ menu: null })
@@ -71,7 +71,7 @@ function EnvMenu({ id, folder }: { id: string; folder: FolderInfo }) {
       {(folder.files.length > 0 || t.settingsFile) && (
         <>
           <h4>Settings file</h4>
-          {folder.files.map((f) => <button key={f} role="menuitemradio" aria-checked={f === t.settingsFile} data-pf={f} disabled={busy} onClick={() => pick({ file: f })}>{f}</button>)}
+          {folder.files.map((f) => <button key={f} role="menuitemradio" aria-checked={f === t.settingsFile} data-pf={f} title={folder.vars[f]?.names.join(', ')} disabled={busy} onClick={() => pick({ file: f })}>{f}</button>)}
           <button role="menuitemradio" aria-checked={!t.settingsFile} data-pf="None" disabled={busy} onClick={() => pick({ file: null })}>None</button>
         </>
       )}
@@ -254,6 +254,8 @@ function FolderSettings({ path }: { path: string }) {
 /** Before anything from a folder's settings runs, or its own programs are used. The commands are shown exactly. */
 function AskFolder({ path, info, run }: { path: string; info: FolderInfo; run: boolean }) {
   const w = info.workspace
+  const names = namesIn(info)
+  const never = (w.settingsFile && info.vars[w.settingsFile]?.left) || []
   const no = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLPreElement>(null)
   // A long command could hide its end below the edge. A yes is only for what has been on screen.
@@ -269,7 +271,7 @@ function AskFolder({ path, info, run }: { path: string; info: FolderInfo; run: b
   const yes = async (): Promise<void> => {
     set({ sheet: null })
     try {
-      const i = await app.agree(path, w)
+      const i = await app.agree(path, w, names)
       set({ folders: { ...get().folders, [i.path]: i } })
       // What was on screen, not what the file says by now.
       if (run) await startAll(path, w)
@@ -282,13 +284,13 @@ function AskFolder({ path, info, run }: { path: string; info: FolderInfo; run: b
       <h2>{nameOf(path)} comes with settings</h2>
       <p>{w.start.length ? `They ask Letfly to run ${w.start.length === 1 ? 'this command' : `these ${w.start.length} commands`} when the folder is opened.` : 'They choose how new terminals in this folder start.'} If someone else made this folder, read {w.start.length ? 'them' : 'this'} first.</p>
       {w.start.length > 0 && <pre className="cmds" ref={list} onScroll={look} tabIndex={0}>{w.start.map((s) => plainlyShown(s.run)).join('\n')}</pre>}
-      {w.environment && <p>New terminals would use <b>{plainlyShown(w.environment)}</b>{w.settingsFile && <> with values from <b>{w.settingsFile}</b></>}.</p>}
-      {!w.environment && w.settingsFile && <p>New terminals would get values from <b>{w.settingsFile}</b>.</p>}
-      {w.settingsFile && <p>Values that would change which programs run, such as PATH, are left out.</p>}
+      {w.environment && <p>New terminals would use <b>{plainlyShown(w.environment)}</b>.</p>}
+      {w.settingsFile && <p>New terminals would get {names.length ? <>these from <b>{w.settingsFile}</b>: {names.map((x, k) => <Fragment key={x}>{k > 0 && ', '}<code>{x}</code></Fragment>)}</> : <>nothing yet from <b>{w.settingsFile}</b></>}.</p>}
+      {never.length > 0 && <p>{never.join(', ')} {never.length === 1 ? 'is' : 'are'} also in it, and left out, since {never.length === 1 ? 'it changes' : 'they change'} how programs run.</p>}
       <p>{!run && w.start.length > 0 && 'The commands run the next time the folder is added. '}Your answer covers exactly this. If any of it changes, you are asked again.</p>
       <div className="btns">
         <button type="button" className="btn left" data-change onClick={() => set({ sheet: { kind: 'folder', path } })}>Change them</button>
-        <button type="button" ref={no} className="btn" data-x onClick={() => (app.decline(path, w), set({ sheet: null }))}>Not now</button>
+        <button type="button" ref={no} className="btn" data-x onClick={() => (app.decline(path, w, names), set({ sheet: null }))}>Not now</button>
         <button className="btn hi" data-yes disabled={!seen}>{!seen ? 'Scroll to the end first' : w.start.length && run ? 'Allow and run' : 'Allow'}</button>
       </div>
     </form>
@@ -399,6 +401,7 @@ export function Sheet() {
   else if (sheet.kind === 'ask') body = <AskFolder key={sheet.path} path={sheet.path} info={sheet.info} run={sheet.run} />
   else if (sheet.kind === 'unsaved') body = <Unsaved path={sheet.path} stay={sheet.stay} />
   else if (sheet.kind === 'quit') body = <Quit files={sheet.files} />
+  else if (sheet.kind === 'link') body = <Confirm title="This link goes somewhere else" yes="Open it anyway" run={() => app.openLink(sheet.url)} body={<p>It says <b>{sheet.shown}</b>, and goes to <b>{sheet.host}</b>.</p>} />
   else if (sheet.kind === 'close') {
     const t = terms[sheet.id]
     if (t)

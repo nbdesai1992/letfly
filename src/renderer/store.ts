@@ -37,6 +37,7 @@ export type Sheet =
   | { kind: 'ask'; path: string; info: FolderInfo; run: boolean }
   | { kind: 'unsaved'; path: string; stay?: boolean }
   | { kind: 'quit'; files: string[] }
+  | { kind: 'link'; shown: string; url: string; host: string }
   | { kind: 'tidy'; ids: string[] }
 
 export interface Menu {
@@ -348,12 +349,15 @@ export async function folderInfo(path: string): Promise<FolderInfo> {
   return i
 }
 
+/** The names in the settings file that a folder’s own settings point at. */
+export const namesIn = (i: FolderInfo): string[] => (i.workspace.settingsFile && i.vars[i.workspace.settingsFile]?.names) || []
+
 /** Questions that wait for the sheet in front of them to close. */
 let waiting: Sheet[] = []
 /** What was last asked about each folder, so that closing the question is answer enough for now. */
 const shown = new Map<string, string>()
 function ask(path: string, info: FolderInfo, start: boolean): void {
-  shown.set(path, agreement(info.workspace))
+  shown.set(path, agreement(info.workspace, namesIn(info)))
   waiting = [...waiting.filter((w) => !(w.kind === 'ask' && w.path === path)), { kind: 'ask', path, info, run: start }]
   nextQuestion()
 }
@@ -378,7 +382,7 @@ export async function checkFolders(): Promise<void> {
   for (const path of state.roots) {
     const i = await folderInfo(path).catch(() => null)
     const s = state.sheet
-    if (i?.path === path && i.asks && !i.declined && shown.get(path) !== agreement(i.workspace) && !(s?.kind === 'ask' && s.path === path) && state.roots.includes(path)) ask(path, i, false)
+    if (i?.path === path && i.asks && !i.declined && shown.get(path) !== agreement(i.workspace, namesIn(i)) && !(s?.kind === 'ask' && s.path === path) && state.roots.includes(path)) ask(path, i, false)
   }
 }
 

@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   main: {
+    define: { __RELEASE__: JSON.stringify(process.env.LETFLY_RELEASE === '1') },
     build: {
       externalizeDeps: true,
       rollupOptions: {

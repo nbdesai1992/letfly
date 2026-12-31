@@ -147,6 +147,26 @@ test('links open with Command, and only then', async ({ app }) => {
   }
 })
 
+test('a link that says one address and goes to another asks first', async ({ app }) => {
+  const id = await one(app)
+  await app.run(id, `clear; printf '\\e]8;;https://evil.example/login\\e\\\\https://github.com/login\\e]8;;\\e\\\\\\n'`)
+  await expect.poll(() => app.text(id)).toContain('github.com/login\n')
+  const p = await app.page.evaluate((i) => {
+    const r = (window as any).lf.views.get(i).root.querySelector('.xterm-screen').getBoundingClientRect()
+    return { x: r.left + 60, y: r.top + 8 }
+  }, id)
+  await app.page.mouse.move(p.x - 8, p.y)
+  await app.page.mouse.move(p.x, p.y)
+  await expect.poll(() => app.page.evaluate((i) => (window as any).lf.views.get(i).root.title, id)).toBe('https://evil.example/login')
+  await app.page.keyboard.down('Meta')
+  await app.page.mouse.click(p.x, p.y)
+  await app.page.keyboard.up('Meta')
+  await expect(app.page.locator('#sheet')).toContainText('It says https://github.com/login, and goes to evil.example.')
+  expect(await app.opened()).toEqual([])
+  await app.page.locator('#sheet [data-x]').click()
+  expect(await app.opened()).toEqual([])
+})
+
 test('the mouse works in programs that use it', async ({ app }) => {
   const id = await one(app)
   const r = await raw(app, id, '\\x1b[?1000h\\x1b[?1006h')

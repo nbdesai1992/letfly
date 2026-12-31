@@ -198,7 +198,8 @@ test('a folder cannot choose its own programs without a yes', async ({ app }) =>
   writeFileSync(app.dir('blog/.env'), 'X=1\n')
   await app.page.locator('[data-rail=ex]').click()
   await app.page.locator('#addf').click()
-  await expect(app.page.locator('#sheet')).toContainText('New terminals would use Python 3.11 (.venv) with values from .env')
+  await expect(app.page.locator('#sheet')).toContainText('New terminals would use Python 3.11 (.venv).')
+  await expect(app.page.locator('#sheet')).toContainText('New terminals would get these from .env: X.')
   await app.page.locator('#sheet [data-x]').click()
   await app.shell(app.dir('blog'))
   await expect(chip(app)).toHaveText('Login shell')
@@ -285,9 +286,31 @@ test('a settings file cannot decide which programs run, and says what it left ou
   await expect.poll(() => only(app)).not.toBe(a)
   const b = await only(app)
   await ready(app, b)
-  await expect.poll(() => app.text(b)).toMatch(/PATH, NODE_OPTIONS, FPATH in \.env\.staging\s+would\s+change\s+how\s+programs\s+start/)
+  await expect.poll(() => app.text(b)).toMatch(/PATH, NODE_OPTIONS, FPATH in \.env\.staging\s+would\s+change\s+how\s+programs\s+run/)
   await app.run(b, 'echo "[$API_TOKEN] [$NODE_OPTIONS]"; command -v python || echo none')
   await expect.poll(() => app.text(b)).toMatch(/\n\[fine\] \[\]\n(none|\/usr)/)
+  // A pull adds a name. It waits until the file is chosen again, and a changed value does not.
+  writeFileSync(app.dir('importer/.env.staging'), 'API_TOKEN=newer\nSOMETHING_NEW=x\n')
+  await app.page.keyboard.press('Meta+Backslash')
+  await expect(app.page.locator('.pane')).toHaveCount(2)
+  const c = (await app.state((s) => Object.keys(s.terms))).find((x) => x !== b)!
+  await ready(app, c)
+  await expect.poll(() => app.text(c)).toMatch(/SOMETHING_NEW\s+is\s+new\s+in\s+\.env\.staging/)
+  await app.run(c, 'echo "[$API_TOKEN] [$SOMETHING_NEW]"')
+  await expect.poll(() => app.text(c)).toContain('\n[newer] []')
+  await chip(app).click()
+  await expect(app.page.locator('[data-pf=".env.staging"]')).toHaveAttribute('title', 'API_TOKEN, SOMETHING_NEW')
+  await app.page.locator('[data-pf="None"]').click()
+  await expect.poll(async () => (await app.state((s) => Object.keys(s.terms))).includes(c)).toBe(false)
+  const d = (await app.state((s) => Object.keys(s.terms))).find((x) => x !== b)!
+  await ready(app, d)
+  await chip(app).click()
+  await app.page.locator('[data-pf=".env.staging"]').click()
+  await expect.poll(async () => (await app.state((s) => Object.keys(s.terms))).includes(d)).toBe(false)
+  const e = (await app.state((s) => Object.keys(s.terms))).find((x) => x !== b)!
+  await ready(app, e)
+  await app.run(e, 'echo "[$SOMETHING_NEW]"')
+  await expect.poll(() => app.text(e)).toContain('\n[x]')
 })
 
 test('changed folder settings are a new question, once, and one folder at a time', async ({ app }) => {

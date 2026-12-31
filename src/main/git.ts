@@ -17,22 +17,14 @@ const git = (dir: string, off: [string, string][], ...args: string[]): Promise<s
     execFile('/usr/bin/git', args, { cwd: dir, maxBuffer: 32 * 1024 * 1024, timeout: 8000, env }, (e, out) => ok(e ? null : out))
   })
 
-/** git-lfs is a program you installed yourself, and without it every large file would look changed. */
-const LFS: Record<string, string> = { 'filter.lfs.clean': 'git-lfs clean -- %f', 'filter.lfs.process': 'git-lfs filter-process' }
-
-/** Every filter the repository itself asks for, to be turned off by name. Null when that cannot be known. */
+/**
+ * Every filter there is, to be turned off by name. Your own ones too, git-lfs included: a repository can
+ * tell git-lfs to run something else. A large file that was touched but not changed may show an M for it.
+ * Null when they cannot be known.
+ */
 async function filters(dir: string): Promise<[string, string][] | null> {
-  const out = await git(dir, OFF, 'config', '--includes', '--null', '--show-scope', '--list')
-  if (out === null) return null
-  // Scope and setting take turns, each ended by a zero byte. The name ends at the first line break.
-  const all = out.split('\0')
-  const found: [string, string][] = []
-  for (let i = 0; i + 1 < all.length; i += 2) {
-    const [name = '', ...value] = all[i + 1]!.split('\n')
-    if (['system', 'global'].includes(all[i]!) || !/^filter\..*\.(clean|process|required)$/s.test(name) || LFS[name] === value.join('\n')) continue
-    found.push([name, name.endsWith('required') ? 'false' : ''])
-  }
-  return found
+  const out = await git(dir, OFF, 'config', '--includes', '--null', '--name-only', '--list')
+  return out === null ? null : [...new Set(out.split('\0'))].filter((n) => /^filter\..*\.(clean|process|required)$/s.test(n)).map((n) => [n, n.endsWith('required') ? 'false' : ''])
 }
 
 /** Letters for every changed file under these folders, and which folders have no repository. */

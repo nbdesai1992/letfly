@@ -1,10 +1,12 @@
-import { Terminal, type IDecoration, type IMarker, type ITheme } from '@xterm/xterm'
+import { Terminal, type IBufferRange, type IDecoration, type IMarker, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { deskIds, look, onDesk as isOnDesk, visibleIds } from '../core/desk'
+import { disguised } from '../core/links'
+import { cut } from '../core/names'
 import { safePaste, shellPaths } from '../core/paste'
 import { markOf } from '../core/turns'
 import { pressed } from './eyes'
@@ -63,7 +65,13 @@ export class View {
       cols: t?.cols ?? 100, rows: t?.rows ?? 30, scrollback: 10_000, allowProposedApi: true, theme, cursorBlink: false,
       fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace', fontSize: s.fontSize, lineHeight: 1.25, macOptionIsMeta: s.optionIsMeta,
       macOptionClickForcesSelection: true, rightClickSelectsWord: false, smoothScrollDuration: 0, overviewRuler: { width: 9 }, scrollOnUserInput: true,
-      linkHandler: { activate: (e, uri) => { if (e.metaKey) app.openLink(uri) }, allowNonHttpProtocols: false }
+      linkHandler: {
+        // A program chooses both what a link says and where it goes. The address shows when you point at it.
+        activate: (e, uri, range) => { if (e.metaKey) this.follow(uri, range) },
+        hover: (_e, uri) => { this.root.title = uri },
+        leave: () => { this.root.title = '' },
+        allowNonHttpProtocols: false
+      }
     })
     this.term.loadAddon(this.fit)
     this.term.loadAddon(this.search)
@@ -208,6 +216,14 @@ export class View {
       el.className = `xterm-decoration since ${markOf(get().terms[this.id] ?? t!)}`
       el.replaceChildren(Object.assign(document.createElement('span'), { textContent: 'New since you looked' }))
     })
+  }
+
+  private follow(uri: string, range: IBufferRange): void {
+    let shown = ''
+    for (let y = range.start.y; y <= range.end.y; y++) shown += this.term.buffer.active.getLine(y - 1)?.translateToString(true, y === range.start.y ? range.start.x - 1 : 0, y === range.end.y ? range.end.x : undefined) ?? ''
+    const really = disguised(shown, uri)
+    if (really) set({ sheet: { kind: 'link', shown: cut(shown.trim(), 80), url: uri, host: really } })
+    else app.openLink(uri)
   }
 
   snapshot(n: number | undefined, cols: number, rows: number, data: string, left?: number | null): void {

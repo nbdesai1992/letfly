@@ -28,8 +28,9 @@ export interface Bridge {
   moved(id: string, event: 'sent_to_background' | 'put_on_desk'): void
 
   folder(path: string): Promise<FolderInfo>
-  agree(folder: string, seen: Workspace): Promise<FolderInfo>
-  decline(folder: string, seen: Workspace): void
+  /** `names` are the ones in its settings file, as they were shown. */
+  agree(folder: string, seen: Workspace, names: string[]): Promise<FolderInfo>
+  decline(folder: string, seen: Workspace, names: string[]): void
   saveWorkspace(folder: string, w: Workspace): Promise<FolderInfo>
   attach(id: string, n: number): void
   detach(id: string): void

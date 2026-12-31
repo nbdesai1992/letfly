@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 
 const from = resolve(import.meta.dirname, '../dist/mac-arm64/Letfly.app')
 const to = '/Applications/Letfly.app'
-const id = (app) => (existsSync(app) ? execFileSync('/usr/bin/defaults', ['read', join(app, 'Contents/Info'), 'CFBundleIdentifier'], { encoding: 'utf8' }).trim() : null)
+const id = (app) => (existsSync(app) ? execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(app, 'Contents/Info.plist')], { encoding: 'utf8' }).trim() : null)
 if (!existsSync(from)) throw new Error('Run npm run package first')
 const was = id(to)
 if (was && was !== id(from)) throw new Error(`${to} is a different app (${was}). Nothing was changed.`)

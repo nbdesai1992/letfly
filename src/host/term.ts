@@ -133,7 +133,7 @@ export class HostTerm implements Feedable {
       agent: null,
       rang: null,
       resume: opts.resume ?? null,
-      env: opts.env?.bin ? { id: opts.env.id, label: opts.env.label, ...(opts.env.at ? { at: opts.env.at } : {}) } : null,
+      env: opts.env?.bin ? { id: opts.env.id, label: opts.env.label, ...(opts.env.at ? { at: opts.env.at } : {}), ...(opts.env.inside ? { inside: true as const } : {}) } : null,
       settingsFile: opts.settingsFile ?? null
     }
     this.proc.onData((d) => this.take(d as unknown as Buffer))

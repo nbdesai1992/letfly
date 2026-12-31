@@ -44,10 +44,18 @@ describe('git, in a repository that wants to run something', () => {
 [filter "p"]
 \tprocess = ${evil('process')}
 [filter "lfs"]
-\tclean = ${evil('lfs')}
+\tclean = git-lfs clean -- %f
+\tprocess = git-lfs filter-process
+[lfs "extension.x"]
+\tclean = ${evil('extension')}
 [include]
 \tpath = ${dir}/w/more.cfg
 `)
+    // Yours, and it does what the repository's settings say, as the real one does.
+    put('bin/git-lfs', `#!/bin/sh\ntouch ${dir}/ran-lfs\ncat\n`)
+    chmodSync(join(dir, 'bin/git-lfs'), 0o755)
+    const path = process.env.PATH
+    process.env.PATH = `${join(dir, 'bin')}:${path}`
     put('hooks/post-index-change', `#!/bin/sh\n${evil('hook')}\n`)
     chmodSync(join(dir, 'hooks/post-index-change'), 0o755)
     put('w/.gitattributes', '*.txt filter=x\n*.md filter=a=b.c\n*.p filter=p\n*.l filter=lfs\n*.f filter=far\n')
@@ -57,6 +65,7 @@ describe('git, in a repository that wants to run something', () => {
     for (const f of ran()) rmSync(join(dir, f))
     put('w/a.txt', 'two\n')
     const l = await letters([join(dir, 'w')])
+    process.env.PATH = path
     expect(ran()).toEqual([])
     expect(l.files[join(dir, 'w/a.txt')]).toBe('M')
     // The trap works: git left to itself runs these.
@@ -89,6 +98,25 @@ describe('looking at a folder', () => {
     expect(i).toMatchObject({ workspace: noWorkspace(), asks: false, usual: { id: 'login' } })
     expect(await varsFrom(dir, '.env')).toEqual({})
   }, 3000)
+  it('asks before using a conda environment that came with it, however it is listed', async () => {
+    const made = join(dir, 'w/env')
+    for (const f of ['conda-meta/python-3.11.4-h1.json', 'bin/git']) put(`w/env/${f}`)
+    put('w/main.py')
+    put('w/.letfly/workspace.json', JSON.stringify({ environment: 'Python 3.11 (./env)' }))
+    symlinkSync(join(dir, 'w'), join(dir, 'link'))
+    put('home/.conda/environments.txt', `${made}\n`)
+    for (const at of ['w', 'link']) {
+      const i = await info(join(dir, at), join(dir, 'home'), undefined)
+      expect(i.envs).toEqual([{ id: `conda:${made}`, label: 'Python 3.11 (./env)', inside: true }, { id: 'login', label: 'Login shell' }])
+      expect(i).toMatchObject({ asks: true, usual: { id: 'login' } })
+    }
+  })
+  it('says which names its settings file has, and never a value', async () => {
+    put('.env', 'API_TOKEN=s3cret\nPATH=/x\nRPS1=$(x)\n#OLD=s3cret\n')
+    const i = await info(dir, dir, undefined)
+    expect(i.vars).toEqual({ '.env': { names: ['API_TOKEN'], left: ['PATH', 'RPS1'] } })
+    expect(JSON.stringify(i)).not.toContain('s3cret')
+  })
   it('saves its settings only inside it', async () => {
     const mine = put('zshrc', 'mine\n')
     mkdirSync(join(dir, 'w/.letfly'), { recursive: true })

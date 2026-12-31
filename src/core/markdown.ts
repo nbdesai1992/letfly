@@ -23,10 +23,21 @@ export type Block =
 const FENCE = /^ {0,3}(```+|~~~+)\s*([\w+#.-]*)/
 const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])( +|$)(.*)$/
 const RULE = /^ {0,3}([-*_])( *\1){2,} *$/
-const HEAD = /^ {0,3}(#{1,6})(?: +(.*?))?(?: +#+)? *$/
+const HEAD = /^ {0,3}(#{1,6})(?= |$)/
+/** What a heading says, without the marks that may close it. */
+const headed = (l: string, marks: string): string => {
+  const t = l.slice(l.indexOf(marks) + marks.length).trim()
+  const open = t.replace(/#+$/, '')
+  return open === t || open === '' || open.endsWith(' ') ? open.trim() : t
+}
 const cells = (l: string): string[] => l.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'))
 
+/** How much looking around one file is worth. A file made to waste time is shown as it is written, from there on. */
+const PATIENCE = 3e8
+let patience = PATIENCE
+
 export function markdown(text: string): Block[] {
+  patience = PATIENCE
   let src = text.replace(/\r\n?/g, '\n')
   // Notes for a site builder at the top of a file are not part of what it says.
   src = src.replace(/^---\n[\s\S]*?\n---(\n|$)/, '')
@@ -53,7 +64,7 @@ function blocks(lines: string[], depth: number): Block[] {
     }
     const head = HEAD.exec(l)
     if (head) {
-      out.push({ t: 'h', level: head[1]!.length, of: inline(head[2] ?? '') })
+      out.push({ t: 'h', level: head[1]!.length, of: inline(headed(l, head[1]!)) })
       i++
       continue
     }
@@ -74,7 +85,7 @@ function blocks(lines: string[], depth: number): Block[] {
       i = next
       continue
     }
-    if (l.includes('|') && /^[\s|:-]*-[\s|:-]*$/.test(lines[i + 1] ?? '') && lines[i + 1]!.includes('|')) {
+    if (l.includes('|') && /^[\s|:-]+$/.test(lines[i + 1] ?? '') && lines[i + 1]!.includes('-') && lines[i + 1]!.includes('|')) {
       const headCells = cells(l)
       const rows: Inline[][][] = []
       for (i += 2; i < lines.length && lines[i]!.includes('|') && lines[i]!.trim(); i++) {
@@ -160,8 +171,14 @@ export function inline(text: string, depth = 0): Inline[] {
   const deeper = (s: string): Inline[] => (depth < 6 ? inline(s, depth + 1) : [{ t: 'text', text: s }])
   let i = 0
   while (i < text.length) {
-    const rest = text.slice(i, i + 4000)
     const c = text[i]!
+    if (patience < 0 || !/[\\`!<h*_~[\n]/.test(c) || (c === 'h' && !text.startsWith('http', i))) {
+      plain += c
+      i++
+      continue
+    }
+    const rest = text.slice(i, i + 4000)
+    patience -= rest.length
     let m: RegExpExecArray | null = null
     if (c === '\\' && /^\\[!-/:-@[-`{-~]/.test(rest)) {
       plain += text[i + 1]
@@ -187,21 +204,21 @@ export function inline(text: string, depth = 0): Inline[] {
     } else if (c === '<' && (m = /^<(!--[\s\S]*?--|\/?[a-zA-Z][^<>]*)>/.exec(rest))) {
       // Tags are left out. The words between them stay.
       i += m[0].length
-    } else if (c === 'h' && !/\w$/.test(plain) && (m = /^https?:\/\/[^\s<>)\]]*[^\s<>)\].,;:!?'"]/.exec(rest))) {
+    } else if (c === 'h' && !/\w/.test(plain.at(-1) ?? '') && (m = /^https?:\/\/[^\s<>)\]]*[^\s<>)\].,;:!?'"]/.exec(rest))) {
       push({ t: 'link', href: m[0], of: [{ t: 'text', text: m[0] }] })
       i += m[0].length
-    } else if ((c === '*' || c === '_') && (m = /^(\*\*|__)(?=\S)([\s\S]*?\S)\1/.exec(rest)) && !(c === '_' && /\w$/.test(plain))) {
+    } else if ((c === '*' || c === '_') && (m = /^(\*\*|__)(?=\S)([\s\S]*?\S)\1/.exec(rest)) && !(c === '_' && /\w/.test(plain.at(-1) ?? ''))) {
       push({ t: 'strong', of: deeper(m[2]!) })
       i += m[0].length
-    } else if ((c === '*' || c === '_') && (m = /^([*_])(?=[^\s*_])((?:[^*_\\]|\\.|[*_](?=\w))*?[^\s*_])\1(?!\w)/.exec(rest)) && !(c === '_' && /\w$/.test(plain))) {
+    } else if ((c === '*' || c === '_') && (m = /^([*_])(?=[^\s*_])((?:[^*_\\]|\\.|[*_](?=\w))*?[^\s*_])\1(?!\w)/.exec(rest)) && !(c === '_' && /\w/.test(plain.at(-1) ?? ''))) {
       push({ t: 'em', of: deeper(m[2]!) })
       i += m[0].length
     } else if (c === '~' && (m = /^~~(?=\S)([\s\S]*?\S)~~/.exec(rest))) {
       push({ t: 'del', of: deeper(m[1]!) })
       i += m[0].length
     } else if (c === '\n') {
-      if (/ {2}$|\\$/.test(plain)) {
-        plain = plain.replace(/( {2,}|\\)$/, '')
+      if (plain.endsWith('  ') || plain.endsWith('\\')) {
+        plain = plain.endsWith('\\') ? plain.slice(0, -1) : plain.trimEnd()
         push({ t: 'br' })
       } else plain += ' '
       i++

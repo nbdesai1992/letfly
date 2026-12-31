@@ -12,6 +12,8 @@ export interface Env {
   set: Record<string, string>
   /** The folder it was found from. */
   at?: string
+  /** Its programs came with the folder, so they are only used once you have picked them there. */
+  inside?: true
 }
 
 export const LOGIN: Env = { id: 'login', label: 'Login shell', bin: null, set: {} }
@@ -20,7 +22,8 @@ export const LOGIN: Env = { id: 'login', label: 'Login shell', bin: null, set: {
 export interface Found {
   /** Python environments inside the folder, with the text of their pyvenv.cfg. */
   venvs: { path: string; cfg: string }[]
-  conda: { path: string; python: string | null; base: boolean }[]
+  /** `inside` when it is really in the folder, whatever path led to it. */
+  conda: { path: string; python: string | null; base: boolean; inside?: boolean }[]
   /** Contents of .nvmrc or .node-version, and the versions nvm has installed. */
   nodeWanted: string | null
   nodeUsed: boolean
@@ -58,7 +61,7 @@ export function offers(f: Found): Env[] {
     const version = /^version(?:_info)?\s*=\s*(\d+\.\d+)/m.exec(v.cfg)?.[1]
     // A folder could be named so that its label reads like one of your own.
     const name = /^conda /i.test(baseName(v.path)) ? `./${baseName(v.path)}` : baseName(v.path)
-    out.push({ id: `venv:${baseName(v.path)}`, label: `Python${version ? ` ${version}` : ''} (${name})`, bin: `${v.path}/bin`, set: { VIRTUAL_ENV: v.path } })
+    out.push({ id: `venv:${baseName(v.path)}`, label: `Python${version ? ` ${version}` : ''} (${name})`, bin: `${v.path}/bin`, set: { VIRTUAL_ENV: v.path }, inside: true })
   }
   const nodes = [...f.nodes].sort((a, b) => newer(a.version, b.version))
   const wanted = f.nodeWanted ? matching(f.nodeWanted, nodes.map((n) => n.version)) : null
@@ -69,7 +72,10 @@ export function offers(f: Found): Env[] {
   if (ruby) out.push(...rubies.filter((r) => r.version === ruby).map((r) => ({ id: `ruby:${r.version}`, label: `Ruby ${minor(r.version)}`, bin: `${r.path}/bin`, set: { RBENV_VERSION: r.version } })))
   // The others are offered, and never chosen for you.
   if (f.nodeUsed) for (const n of nodes) if (n.version !== wanted) out.push(node(n))
-  for (const c of f.conda) out.push({ id: `conda:${c.path}`, label: `Python${c.python ? ` ${minor(c.python)}` : ''} (conda ${c.base ? 'base' : baseName(c.path)})`, bin: `${c.path}/bin`, set: { CONDA_PREFIX: c.path, CONDA_DEFAULT_ENV: c.base ? 'base' : baseName(c.path) } })
+  for (const c of f.conda) {
+    const name = c.inside ? `./${baseName(c.path)}` : c.base ? 'conda base' : `conda ${baseName(c.path)}`
+    out.push({ id: `conda:${c.path}`, label: `Python${c.python ? ` ${minor(c.python)}` : ''} (${name})`, bin: `${c.path}/bin`, set: { CONDA_PREFIX: c.path, CONDA_DEFAULT_ENV: c.base ? 'base' : baseName(c.path) }, ...(c.inside ? { inside: true as const } : {}) })
+  }
   return [...out, LOGIN]
 }
 
@@ -83,7 +89,7 @@ function label(version: string, all: { version: string }[]): string {
  * Programs inside a folder came with it, and going first on the path they could stand
  * in for any command you type. So they are offered, and only used once you have picked them there.
  */
-export const isInside = (e: Env): boolean => e.id.startsWith('venv:')
+export const isInside = (e: { inside?: true }): boolean => !!e.inside
 
 /** What someone said yes to for a folder. Kept by the app, and never in the folder itself. */
 export interface Agreed {
@@ -96,13 +102,15 @@ export interface Agreed {
   start?: string
   /** Settings that were shown and turned down, so they are not brought up again. */
   no?: string
+  /** For each settings file, the names in it when you said yes. A new name waits for another yes. */
+  files?: Record<string, string[]>
 }
 
 /** What a new terminal in a folder uses when nobody says, and whether its settings wait for a yes. */
-export function choose(f: Found, w: Workspace, agreed: Agreed = {}): { usual: Env; asks: boolean; declined: boolean } {
+export function choose(f: Found, w: Workspace, agreed: Agreed = {}, names: string[] = []): { usual: Env; asks: boolean; declined: boolean } {
   const all = offers(f)
   const named = all.find((e) => e.label === w.environment)
-  const exactly = agreement(w)
+  const exactly = agreement(w, names)
   // Naming programs from inside the folder is as good as a command. It needs the same yes.
   const asks = (w.start.length > 0 || !!w.settingsFile || (!!named && isInside(named) && agreed.env !== named.id)) && agreed.start !== exactly
   const mine = agreed.env !== undefined && (agreed.over ?? w.environment ?? '') === (w.environment ?? '')

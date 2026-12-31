@@ -111,7 +111,7 @@ export function readState(raw: unknown): AppState {
       record: bool(set.record, true),
       updates: bool(set.updates, true)
     },
-    agreed: Object.fromEntries(Object.entries(obj(s.agreed)).filter(([p]) => p.startsWith('/')).map(([p, a]) => [p, { ...some(obj(a), 'env'), ...some(obj(a), 'label'), ...some(obj(a), 'over'), ...some(obj(a), 'start'), ...some(obj(a), 'no') }])),
+    agreed: Object.fromEntries(Object.entries(obj(s.agreed)).filter(([p]) => p.startsWith('/')).map(([p, a]) => [p, { ...some(obj(a), 'env'), ...some(obj(a), 'label'), ...some(obj(a), 'over'), ...some(obj(a), 'start'), ...some(obj(a), 'no'), ...(obj(a).files ? { files: Object.fromEntries(Object.entries(obj(obj(a).files)).map(([name, all]) => [name, strs(all)])) } : {}) }])),
     tabs,
     tab: typeof s.tab === 'string' && tabs.includes(s.tab) ? s.tab : (tabs[0] ?? null),
     window: {
@@ -124,11 +124,21 @@ export function readState(raw: unknown): AppState {
 }
 
 /** The line shown where a terminal was started again in another environment. */
-export const switchedLine = (label: string, file: string | null, left: string[] = [], lost = false): string =>
-  `\x1b[0m\r\n\x1b[2m── Started again in ${label}${file ? `, with ${file}` : ''} ──${lost ? '\r\n   Some of the options it was started with could not be carried over.' : ''}${left.length ? leftOut(file!, left) : ''}\x1b[0m\r\n\r\n`
-const leftOut = (file: string, left: string[]): string => `\r\n   ${left.slice(0, 6).join(', ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''} in ${file} would change how programs start, so ${left.length === 1 ? 'it was' : 'they were'} left out.`
+export interface Left {
+  /** Names that are never set from a file. */
+  never: string[]
+  /** Names that were not in the file when you said yes to it. */
+  fresh: string[]
+}
+export const nothingLeft: Left = { never: [], fresh: [] }
+export const switchedLine = (label: string, file: string | null, left: Left = nothingLeft, lost = false): string =>
+  `\x1b[0m\r\n\x1b[2m── Started again in ${label}${file ? `, with ${file}` : ''} ──${lost ? '\r\n   Some of the options it was started with could not be carried over.' : ''}${leftOut(file ?? '', left)}\x1b[0m\r\n\r\n`
+const few = (names: string[]): string => `${names.slice(0, 6).join(', ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}`
+const leftOut = (file: string, { never, fresh }: Left): string =>
+  (never.length ? `\r\n   ${few(never)} in ${file} would change how programs run, so ${never.length === 1 ? 'it was' : 'they were'} left out.` : '') +
+  (fresh.length ? `\r\n   ${few(fresh)} ${fresh.length === 1 ? 'is' : 'are'} new in ${file} since you chose it, and left out. Choose the file again to use ${fresh.length === 1 ? 'it' : 'them'}.` : '')
 /** Shown above a new shell when a settings file asked for more than it gets. */
-export const leftLine = (file: string, left: string[]): string => `\x1b[2m${leftOut(file, left).trimStart()}\x1b[0m\r\n\r\n`
+export const leftLine = (file: string, left: Left): string => (left.never.length || left.fresh.length ? `\x1b[2m${leftOut(file, left).trimStart()}\x1b[0m\r\n\r\n` : '')
 
 /** The line shown between old text and a new shell after the Mac restarted. */
 export function restartedLine(when: Date): string {

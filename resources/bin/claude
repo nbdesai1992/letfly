@@ -5,24 +5,27 @@
 self=$(dirname "$0")
 real=
 own=
-last=
+other=
+found() {
+  [ -n "$1" ] && ! [ "$1" -ef "$self" ] && [ -f "$1/claude" ] && [ -x "$1/claude" ]
+}
 old_ifs=$IFS
 IFS=:
-for dir in $PATH "$LETFLY_ENV_BIN"; do
+for dir in $PATH; do
   # An environment picked in Letfly changes the tools Claude Code uses, not which Claude Code
   # you get. A copy that came with a Node version is used only when there is no other.
-  if [ -n "$dir" ] && [ "$dir" = "$LETFLY_ENV_BIN" ] && [ -z "$last" ]; then
-    last=1
-    continue
-  fi
-  if [ -n "$dir" ] && ! [ "$dir" -ef "$self" ] && [ -f "$dir/claude" ] && [ -x "$dir/claude" ]; then
-    real=$dir/claude
-    # Installed through npm, it goes on using the Node it came with.
-    if [ -n "$LETFLY_ENV_BIN" ] && [ -x "$dir/node" ] && [ "$(head -c 19 "$real" 2>/dev/null | tr -d '\0')" = "#!/usr/bin/env node" ]; then own=$dir/node; fi
-    break
-  fi
+  if [ -n "$LETFLY_ENV_BIN" ] && [ "$dir" -ef "$LETFLY_ENV_BIN" ]; then other=$dir; continue; fi
+  if found "$dir"; then real=$dir/claude; break; fi
 done
 IFS=$old_ifs
+if [ -z "$real" ] && [ -n "$other" ] && found "$other"; then
+  real=$other/claude
+fi
+# Installed through npm, it goes on using the Node it came with.
+if [ -n "$LETFLY_ENV_BIN" ] && [ -n "$real" ] && [ -x "${real%/*}/node" ] &&
+  [ "$(head -c 19 "$real" 2>/dev/null | tr -d '\0')" = "#!/usr/bin/env node" ]; then
+  own=${real%/*}/node
+fi
 run() {
   if [ -n "$own" ]; then exec "$own" "$real" "$@"; fi
   exec "$real" "$@"

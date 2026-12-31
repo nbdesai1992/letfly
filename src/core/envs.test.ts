@@ -30,6 +30,13 @@ describe('the environments a folder offers', () => {
     expect(offers(f).map((e) => e.label)).toEqual(['Ruby 3.3', 'Login shell'])
     expect(usual(f).set).toEqual({ RBENV_VERSION: '3.3.0' })
   })
+  it('knows a conda environment that came with the folder from one of yours', () => {
+    const inside = { conda: [{ path: '/w/env', python: '3.11.1', base: false, inside: true }, { path: '/c', python: '3.11.1', base: true }, { path: '/x/own', python: '3.9.1', base: false }] }
+    expect(labels(inside)).toEqual(['Python 3.11 (./env)', 'Python 3.11 (conda base)', 'Python 3.9 (conda own)', 'Login shell'])
+    expect(offers({ ...none, ...inside }).map(isInside)).toEqual([true, false, false, false])
+    const named = { ...noWorkspace(), environment: 'Python 3.11 (./env)' }
+    expect(choose({ ...none, ...inside }, named)).toMatchObject({ asks: true, usual: { id: 'login' } })
+  })
   it('never lets a folder’s own Python read like yours', () => {
     expect(labels({ venvs: [{ path: '/w/conda base', cfg: 'version = 3.13.2' }], conda: [{ path: '/c', python: '3.13.2', base: true }] })).toEqual(['Python 3.13 (./conda base)', 'Python 3.13 (conda base)', 'Login shell'])
   })
@@ -72,6 +79,12 @@ describe('what a new terminal gets', () => {
     // Picking it by hand is a yes to it too, but not to anything else.
     expect(choose(f, own, { env: 'venv:.venv' }).asks).toBe(false)
     expect(choose(f, { ...own, settingsFile: '.env' }, { env: 'venv:.venv' }).asks).toBe(true)
+    // A new name in the settings file is a new question. The order they are written in is not.
+    const env = w({ settingsFile: '.env' })
+    const yes = { start: agreement(env, ['A', 'B']) }
+    expect(choose(f, env, yes, ['B', 'A']).asks).toBe(false)
+    expect(choose(f, env, yes, ['A', 'B', 'RPS9']).asks).toBe(true)
+    expect(choose(f, env, { no: agreement(env, ['A']) }, ['A', 'B'])).toMatchObject({ asks: true, declined: false })
     // Your own Node needs none.
     expect(choose(f, w({ environment: 'Node 18' }))).toMatchObject({ asks: false, usual: { label: 'Node 18' } })
   })
@@ -79,9 +92,9 @@ describe('what a new terminal gets', () => {
 
 describe('values from a settings file', () => {
   it('never decide which programs run, what they load, or where they talk to', () => {
-    const bad = ['PATH', 'NODE_OPTIONS', 'FPATH', 'fpath', 'XDG_CONFIG_HOME', 'PYTHONPATH', 'GIT_SSH_COMMAND', 'ANTHROPIC_BASE_URL', 'https_proxy', 'ALL_PROXY', 'DYLD_INSERT_LIBRARIES', 'LETFLY_ENV', 'ZDOTDIR', 'PS1', 'EDITOR', 'npm_config_script_shell', 'CLAUDE_CONFIG_DIR', 'BASH_FUNC_ls', 'PERL5OPT', 'RUBYOPT', 'LESSOPEN', 'JAVA_TOOL_OPTIONS']
+    const bad = ['PATH', 'NODE_OPTIONS', 'FPATH', 'fpath', 'XDG_CONFIG_HOME', 'PYTHONPATH', 'GIT_SSH_COMMAND', 'ANTHROPIC_BASE_URL', 'https_proxy', 'ALL_PROXY', 'DYLD_INSERT_LIBRARIES', 'LETFLY_ENV', 'ZDOTDIR', 'PS1', 'EDITOR', 'npm_config_script_shell', 'CLAUDE_CONFIG_DIR', 'BASH_FUNC_ls', 'PERL5OPT', 'RUBYOPT', 'LESSOPEN', 'JAVA_TOOL_OPTIONS', 'TERM_PROGRAM', 'TERM_SESSION_ID', 'SHELL_SESSION_DIR', 'RPS1', 'RPROMPT', 'PROMPT3', 'SPROMPT', 'PERLLIB', 'MAKEFILES', 'VIMINIT', 'RIPGREP_CONFIG_PATH', 'OPENSSL_CONF', 'STARSHIP_CONFIG', 'AWS_PAGER', 'AWS_CONFIG_FILE', 'GH_PAGER', 'KUBECONFIG', 'GOFLAGS', 'RUSTC_WRAPPER', 'PIP_INDEX_URL', 'RUBYGEMS_GEMDEPS', 'LUA_INIT', 'PHPRC', 'ANTHROPIC_BEDROCK_BASE_URL', 'ENV', 'HTTP_PROXY', 'SUDO_ASKPASS']
     expect(safeVars(Object.fromEntries(bad.map((k) => [k, 'x'])))).toEqual({ vars: {}, left: bad })
-    const good = { DATABASE_URL: 'a', API_TOKEN: 'b c', PORT: '4000', NODE_ENV: 'test', ANTHROPIC_API_KEY: 'k', AWS_REGION: 'x', PATH_PREFIX: 'y', MY_HOME: 'z', DEBUG: '*' }
+    const good = { DATABASE_URL: 'a', API_TOKEN: 'b c', PORT: '4000', NODE_ENV: 'test', ANTHROPIC_API_KEY: 'k', AWS_REGION: 'x', PATH_PREFIX: 'y', MY_HOME: 'z', DEBUG: '*', API_BASE_URL: 'u', TWILIO_AUTH_TOKEN: 't', FIREBASE_CONFIG: 'c', SCREEN_NAME: 's', USERNAME: 'n', PSEUDO: 'p' }
     expect(safeVars(good)).toEqual({ vars: good, left: [] })
     expect(safeVars({ 'a b': 'x', ZERO: 'a\0b', '': 'x' })).toEqual({ vars: {}, left: [] })
   })

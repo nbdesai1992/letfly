@@ -42,7 +42,7 @@ export interface TermInfo {
   /** A Claude session that was here before the Mac restarted, and can be picked up again. */
   resume: Resume | null
   /** The environment it was started in. Null is the login shell. */
-  env: { id: string; label: string; at?: string } | null
+  env: { id: string; label: string; at?: string; inside?: true } | null
   /** The settings file whose values it was given. Its name only. */
   settingsFile: string | null
 }

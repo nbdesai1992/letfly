@@ -39,11 +39,10 @@ Three kinds of process, with one job each:
 
 Only someone with the signing key can do this.
 
-1. Change the version in `package.json`, commit, and push a tag such as `v0.2.0`. GitHub builds both kinds of Mac and makes a draft.
-2. `node scripts/release.mjs fetch v0.2.0`, then try the app.
-3. `node scripts/release.mjs upload v0.2.0` signs the list of checksums on your Mac and adds it to the draft.
-4. Publish the draft on GitHub.
+1. Change the version in `package.json`, commit, and push a tag such as `v0.2.0`. GitHub tests it, builds both kinds of Mac and makes a draft.
+2. `node scripts/release.mjs upload v0.2.0` builds the same tag on your Mac, signs it, and replaces what is in the draft.
+3. Try it from `dist/release`, then publish the draft on GitHub.
 
-Without GitHub's build, use `node scripts/release.mjs build` in place of the first download.
+The builds from GitHub are never signed. Anyone who can change a draft, or the build there, would otherwise be able to have an app of theirs signed as Letfly.
 
 To sign with an Apple Developer certificate as well, set the variables described at the top of `scripts/release.mjs`.

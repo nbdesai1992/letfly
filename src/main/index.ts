@@ -11,7 +11,7 @@ import { Restarts } from '../core/steady'
 import { describe } from '../core/trouble'
 import { queue } from '../core/turns'
 import type { CreateOptions, Resume, TermInfo, ToHost } from '../core/protocol'
-import { MIN_HEIGHT, MIN_WIDTH, readState, leftLine, restartedLine, switchedLine, type AppState, type SavedTerm } from '../core/state'
+import { MIN_HEIGHT, MIN_WIDTH, readState, leftLine, nothingLeft, restartedLine, switchedLine, type AppState, type Left, type SavedTerm } from '../core/state'
 import { isInside, type Agreed } from '../core/envs'
 import { keptFlags } from '../core/flags'
 import { nextDate, dateOf } from '../core/day'
@@ -27,6 +27,9 @@ import { Updater } from './update'
 import { readTrace } from './trace'
 
 const TEST = !!process.env.LETFLY_TEST
+/** Taken out of the code of a release, so nothing outside the app can say which key to trust. */
+declare const __RELEASE__: boolean
+const TESTABLE = !__RELEASE__
 if (process.env.LETFLY_DATA) app.setPath('userData', process.env.LETFLY_DATA)
 app.setName(BRAND.name)
 declareScheme()
@@ -176,15 +179,26 @@ async function bringBack(only?: string[]): Promise<TermInfo[]> {
 /** The open folder a path belongs to, or the path itself. That is whose environments and settings count. */
 const folderOf = (cwd: string): string => rootOf(cwd, store.state.roots) ?? cwd
 
+/** Of what a settings file says now, only the names it had when someone said yes to it. */
+function permitted(folder: string, file: string, all: Record<string, string>): { vars: Record<string, string>; left: Left } {
+  const { vars, left } = safeVars(all)
+  const known = store.state.agreed[folder]?.files?.[file] ?? []
+  return { vars: Object.fromEntries(Object.entries(vars).filter(([k]) => known.includes(k))), left: { never: left, fresh: Object.keys(vars).filter((k) => !known.includes(k)) } }
+}
+/** Someone picked this file, or saw the names in it and said yes. */
+async function yesTo(folder: string, file: string, names?: string[]): Promise<void> {
+  agree(folder, { files: { ...store.state.agreed[folder]?.files, [file]: names ?? Object.keys(safeVars(await varsFrom(folder, file)).vars) } })
+}
+
 type Tools = Pick<SavedTerm, 'env' | 'envAt' | 'file' | 'fileAt'>
 /**
  * Environment and settings for a new shell, from names to the real thing. Each is looked up in
  * the folder it was picked for. A terminal may have moved since, to a folder with a .venv of its
  * own that nobody said yes to.
  */
-async function dressed({ env, envAt, file, fileAt }: Tools): Promise<{ how: Pick<CreateOptions, 'env' | 'settingsFile' | 'vars'>; left: string[]; tools: Tools }> {
+async function dressed({ env, envAt, file, fileAt }: Tools): Promise<{ how: Pick<CreateOptions, 'env' | 'settingsFile' | 'vars'>; left: Left; tools: Tools }> {
   const e = env && env !== 'login' && envAt ? await envFor(envAt, home, env) : null
-  const { vars, left } = file && fileAt ? safeVars(await varsFrom(fileAt, file)) : { vars: {}, left: [] }
+  const { vars, left } = file && fileAt ? permitted(fileAt, file, await varsFrom(fileAt, file)) : { vars: {}, left: nothingLeft }
   const found = e && e.id !== 'login'
   return {
     how: { ...(found ? { env: { ...e, at: envAt! } } : {}), ...(file && fileAt ? { settingsFile: file, vars } : {}) },
@@ -241,8 +255,9 @@ ipcMain.handle('create', async (_e, o: { id: string; cwd: string; claude?: strin
   // Unless someone chose, a new terminal gets what its folder usually uses.
   const f = !like && (o.env === undefined || o.file === undefined) ? await looksAt(folder) : null
   const file = o.file === undefined ? (f?.asks ? null : f?.workspace.settingsFile) : o.file
+  if (o.file) await yesTo(folder, o.file)
   const { how, left, tools } = await dressed(like ?? { env: o.env ?? f!.usual.id, envAt: folder, ...(file ? { file, fileAt: folder } : {}) })
-  const made = await hosts.create({ id: o.id, cwd: o.cwd, claude: o.claude, launch: o.run, from: o.from, cols: 100, rows: 30, shell: store.state.settings.shell || undefined, ...how, ...(left.length ? { restore: leftLine(how.settingsFile!, left) } : {}) })
+  const made = await hosts.create({ id: o.id, cwd: o.cwd, claude: o.claude, launch: o.run, from: o.from, cols: 100, rows: 30, shell: store.state.settings.shell || undefined, ...how, restore: leftLine(how.settingsFile ?? '', left) || undefined })
   remember(made.id, { cwd: made.cwd, shell: made.shell, ...(o.task ? { task: o.task } : {}), ...tools })
   return made
 })
@@ -257,6 +272,7 @@ ipcMain.handle('switch', async (_e, id: string, next: string, to: { env?: string
   const a = t.agent
   const was = store.state.terms[id]
   const folder = folderOf(t.cwd)
+  if (to.file) await yesTo(folder, to.file)
   const { how, left, tools } = await dressed({
     ...(to.env === undefined ? { env: was?.env, envAt: was?.envAt } : { env: to.env, envAt: folder }),
     ...(to.file === undefined ? { file: was?.file, fileAt: was?.fileAt } : to.file ? { file: to.file, fileAt: folder } : {})
@@ -276,21 +292,26 @@ function agree(folder: string, what: Agreed): void {
   store.set({ agreed: { ...store.state.agreed, [folder]: { ...store.state.agreed[folder], ...what } } })
 }
 
+/** The names in the settings file that a folder’s own settings point at. */
+const namesOf = (i: FolderInfo): string[] => (i.workspace.settingsFile && i.vars[i.workspace.settingsFile]?.names) || []
 ipcMain.handle('folder', (_e, path: string) => looksAt(folderOf(path)))
 /** Someone saw the exact commands and said yes. It covers these and no others. */
-ipcMain.handle('agree', async (_e, folder: string, seen: Workspace) => {
+ipcMain.handle('agree', async (_e, folder: string, seen: Workspace, names: string[]) => {
   const now = await looksAt(folder)
-  if (agreement(now.workspace) !== agreement(seen)) throw new Error('The folder’s settings changed while you were reading them. Have another look.')
-  agree(folder, { start: agreement(now.workspace) })
+  if (agreement(now.workspace, namesOf(now)) !== agreement(seen, names)) throw new Error('The folder’s settings changed while you were reading them. Have another look.')
+  agree(folder, { start: agreement(seen, names) })
+  if (seen.settingsFile) await yesTo(folder, seen.settingsFile, names)
   return looksAt(folder)
 })
 /** Not now. The same settings are not brought up again, until you ask. */
-ipcMain.on('decline', (_e, folder: string, seen: Workspace) => agree(folder, { no: agreement(seen) }))
+ipcMain.on('decline', (_e, folder: string, seen: Workspace, names: string[]) => agree(folder, { no: agreement(seen, names) }))
 ipcMain.handle('save-workspace', async (_e, folder: string, w: Workspace) => {
   const plain = readWorkspace(JSON.stringify({ environment: w.environment, settings_file: w.settingsFile, open_with_folder: w.start }))
   await saveWorkspace(folder, plain)
   // You wrote it, so you have agreed to it, and it takes over from anything picked before.
-  store.set({ agreed: { ...store.state.agreed, [folder]: { start: agreement(plain) } } })
+  const names = namesOf(await looksAt(folder))
+  store.set({ agreed: { ...store.state.agreed, [folder]: { start: agreement(plain, names), files: store.state.agreed[folder]?.files ?? {} } } })
+  if (plain.settingsFile) await yesTo(folder, plain.settingsFile, names)
   return looksAt(folder)
 })
 
@@ -325,8 +346,8 @@ ipcMain.on('quit-now', () => {
 const updater = new Updater(
   {
     // Tests have releases of their own, signed with a key of their own.
-    from: (TEST && process.env.LETFLY_UPDATES) || `https://github.com/${BRAND.repo}/releases/latest/download`,
-    ...(TEST && process.env.LETFLY_UPDATES_KEY ? { key: process.env.LETFLY_UPDATES_KEY } : {}),
+    from: (TESTABLE && TEST && process.env.LETFLY_UPDATES) || `https://github.com/${BRAND.repo}/releases/latest/download`,
+    ...(TESTABLE && TEST && process.env.LETFLY_UPDATES_KEY ? { key: process.env.LETFLY_UPDATES_KEY } : {}),
     arch: process.arch === 'arm64' || app.runningUnderARM64Translation ? 'arm64' : 'x64',
     have: app.getVersion(),
     bundle: source.bundle,

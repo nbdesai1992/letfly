@@ -25,9 +25,13 @@ stop() {
   exit 1
 }
 
+about() {
+  plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null
+}
+
 # Only ever touch an app that is ours, whatever it is called.
 ours() {
-  [ "$(defaults read "$1/Contents/Info" CFBundleIdentifier 2>/dev/null)" = dev.letfly.app ]
+  [ "$(about "$1" CFBundleIdentifier)" = dev.letfly.app ]
 }
 
 # Whether any program was started from this path.
@@ -61,6 +65,14 @@ install() {
   name=${line##* }
   version=${name#Letfly-}
   version=${version%%-*}
+  # Someone could hand out an old release that has a problem since fixed. It would still be signed.
+  if [ -e "$TO/Letfly.app" ]; then
+    have=$(about "$TO/Letfly.app" CFBundleShortVersionString || echo 0.0.0)
+    newest=$(printf '%s\n%s\n' "$have" "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+    if [ "$have" != "$version" ] && [ "$newest" = "$have" ]; then
+      stop "you have $have, which is newer than $version. Nothing was changed. To go back on purpose, uninstall it first."
+    fi
+  fi
   echo "Downloading Letfly $version..."
   curl -fL --retry 2 --progress-bar -o "$tmp/$name" "$FROM/$name" || stop "the download did not finish. Nothing was changed."
   [ "$(shasum -a 256 "$tmp/$name" | cut -d' ' -f1)" = "$sum" ] || stop "the download is not the file that was signed, so nothing was installed."
@@ -93,7 +105,7 @@ uninstall() {
     rm -rf "$DATA" "$HOME/Library/Logs/Letfly" "$HOME/Library/Saved Application State/dev.letfly.app.savedState" "$HOME/Library/Preferences/dev.letfly.app.plist"
     echo "Its settings, its record of your days and the saved text of your terminals are gone too."
   elif [ -d "$DATA" ]; then
-    echo "Its settings and the record behind the Day page are still in $DATA."
+    echo "Its settings, the record behind the Day page and the saved text of your terminals are still in $DATA."
     echo "To remove those as well, delete that folder."
   fi
 }

@@ -1,9 +1,11 @@
 // Makes a release. Nothing here makes anything public: `upload` adds to a draft, and publishing a draft is done by hand.
 //
 //   node scripts/release.mjs build            both kinds of Mac, zipped, with a list of checksums, in dist/release
-//   node scripts/release.mjs fetch v0.2.0     the same files from a draft that GitHub built
-//   node scripts/release.mjs sign             signs the list with the private key, which never leaves this Mac
-//   node scripts/release.mjs upload v0.2.0    adds the signature and the install script to the draft
+//   node scripts/release.mjs sign             signs that list with the private key, which never leaves this Mac
+//   node scripts/release.mjs upload v0.2.0    builds and signs the tagged code here, and puts it in the draft
+//
+// What gets signed is always built on this Mac. The apps that GitHub builds show that the tag builds and passes its
+// tests, and are replaced: signing them would hand the key's trust to anyone who can change a draft or the build there.
 //
 // With an Apple Developer membership, set LETFLY_APPLE_IDENTITY to the name of the certificate, and
 // APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID to have Apple approve it. Nothing else changes.
@@ -28,11 +30,14 @@ if (tag && tag !== `v${version}`) stop(`package.json says ${version}, not ${tag}
 function build() {
   const bin = (n) => join(root, 'node_modules/.bin', n)
   const apple = process.env.LETFLY_APPLE_IDENTITY
+  // No Node options and no inspector from outside. Running as Node has to stay, since the terminal host is started that way.
+  const shut = ['-c.electronFuses.runAsNode=true', '-c.electronFuses.enableNodeOptionsEnvironmentVariable=false', '-c.electronFuses.enableNodeCliInspectArguments=false', '-c.electronFuses.resetAdHocDarwinSignature=true']
   const signing = apple ? [`-c.mac.identity=${apple}`, '-c.mac.hardenedRuntime=true', '-c.mac.entitlements=build-assets/entitlements.plist', '-c.mac.entitlementsInherit=build-assets/entitlements.plist', `-c.mac.notarize=${!!process.env.APPLE_TEAM_ID}`] : []
   rmSync(join(root, 'dist'), { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
-  sh(bin('electron-vite'), ['build'], { stdio: 'ignore' })
-  sh(bin('electron-builder'), ['--mac', 'dir', '--arm64', '--x64', '--publish', 'never', ...signing])
+  sh(bin('electron-vite'), ['build'], { stdio: 'ignore', env: { ...process.env, LETFLY_RELEASE: '1' } })
+  if (/LETFLY_UPDATES/.test(readFileSync(join(root, 'out/main/index.js'), 'utf8'))) stop('A release must not listen to anyone about which key to trust.')
+  sh(bin('electron-builder'), ['--mac', 'dir', '--arm64', '--x64', '--publish', 'never', ...shut, ...signing])
   for (const [arch, dir] of [['arm64', 'mac-arm64'], ['x64', 'mac']]) {
     const app = join(root, 'dist', dir, 'Letfly.app')
     sh('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
@@ -61,13 +66,15 @@ function sign() {
   copyFileSync(join(root, 'install.sh'), join(out, 'install.sh'))
 }
 
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+
 if (what === 'build') build()
 else if (what === 'sign') sign()
-else if (what === 'fetch' && tag) {
-  rmSync(out, { recursive: true, force: true })
-  sh('gh', ['release', 'download', tag, '--dir', out, '--pattern', '*.zip', '--pattern', 'SHA256SUMS'])
-} else if (what === 'upload' && tag) {
+else if (what === 'upload' && tag) {
+  if (git('status', '--porcelain')) stop('There are changes here that are not in the tag.')
+  if (git('rev-parse', 'HEAD') !== git('rev-parse', `${tag}^{commit}`)) stop(`This is not the code tagged ${tag}. Check it out first.`)
+  build()
   sign()
   sh('gh', ['release', 'upload', tag, ...['SHA256SUMS', 'SHA256SUMS.sig', 'install.sh', ...zips()].map((f) => join(out, f)), '--clobber'])
-} else stop('Use build, fetch <tag>, sign or upload <tag>.')
+} else stop('Use build, sign or upload <tag>.')
 console.log(readdirSync(out).map((f) => `  ${f}`).join('\n'))

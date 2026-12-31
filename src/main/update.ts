@@ -25,6 +25,9 @@ export interface Place {
 const MOST = 1024 * 1024 * 1024
 const run = (cmd: string, args: string[]): Promise<string> => new Promise((ok, no) => execFile(cmd, args, { maxBuffer: 1 << 20 }, (e, out) => (e ? no(e) : ok(out.trim()))))
 
+/** From the file itself. `defaults` would ask a service that can take many seconds on a busy Mac. */
+const about = (app: string, key: string): Promise<string> => run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', join(app, 'Contents/Info.plist')])
+
 /** A failure worth a sentence. Anything else is described in general. */
 class Said extends Error {}
 
@@ -128,8 +131,7 @@ export class Updater {
   private async good(app: string, version: string): Promise<boolean> {
     if (!existsSync(app)) return false
     try {
-      const read = (k: string): Promise<string> => run('/usr/bin/defaults', ['read', join(app, 'Contents/Info'), k])
-      if ((await read('CFBundleIdentifier')) !== BRAND.appId || (await read('CFBundleShortVersionString')) !== version) return false
+      if ((await about(app, 'CFBundleIdentifier')) !== BRAND.appId || (await about(app, 'CFBundleShortVersionString')) !== version) return false
       await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
       return true
     } catch {
@@ -177,7 +179,7 @@ export class Updater {
     for (const f of await readdir(place).catch(() => [])) {
       const pid = Number(ours.exec(f)?.[1])
       if (!pid || alive(pid)) continue
-      if ((await run('/usr/bin/defaults', ['read', join(place, f, 'Contents/Info'), 'CFBundleIdentifier']).catch(() => '')) === BRAND.appId) await rm(join(place, f), { recursive: true, force: true })
+      if ((await about(join(place, f), 'CFBundleIdentifier').catch(() => '')) === BRAND.appId) await rm(join(place, f), { recursive: true, force: true })
     }
   }
 }
