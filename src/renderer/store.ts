@@ -25,6 +25,7 @@ export type Sheet =
   | { kind: 'new'; cwd: string }
   | { kind: 'settings' }
   | { kind: 'close'; id: string }
+  | { kind: 'restart'; id: string }
   | { kind: 'tidy'; ids: string[] }
 
 export interface Menu {
@@ -49,6 +50,8 @@ export interface State {
   side: 'terms' | 'ex' | null
   desk: D.Desk
   terms: Record<string, Term>
+  /** Terminals whose host is not answering, each with everything else that shares it. */
+  silent: Record<string, string[]>
   settings: Settings
   entries: Record<string, Entry[] | 'error'>
   /** Selected folder or file in the Explorer. */
@@ -70,7 +73,7 @@ export interface State {
 
 const f = freshState()
 let state: State = {
-  ready: false, home: '', shells: [], roots: f.roots, open: f.open, side: f.side, desk: f.desk, terms: {}, settings: f.settings, entries: {},
+  ready: false, home: '', shells: [], roots: f.roots, open: f.open, side: f.side, desk: f.desk, terms: {}, silent: {}, settings: f.settings, entries: {},
   sel: null, making: null, flash: null, pick: null, menu: null, sheet: null, drag: null, find: null, over: null, full: false, note: null, now: Date.now()
 }
 const subs = new Set<() => void>()
@@ -194,7 +197,8 @@ export function split(id: string): void {
 
 export function askClose(id: string): void {
   const t = state.terms[id]
-  if (t?.running) set({ sheet: { kind: 'close', id } })
+  if (state.silent[id]) set({ sheet: { kind: 'restart', id } })
+  else if (t?.running) set({ sheet: { kind: 'close', id } })
   else app.closeTerm(id)
 }
 
@@ -365,7 +369,15 @@ function hear(e: AppEvent): void {
   } else if (e.t === 'exit') gone([e.id])
   else if (e.t === 'lost') {
     gone(e.ids)
-    say(`${e.ids.length === 1 ? 'A terminal' : `${e.ids.length} terminals`} stopped unexpectedly.`)
+    say(`${e.ids.length === 1 ? 'A terminal keeps' : `${e.ids.length} terminals keep`} stopping. Letfly will try again when you reopen it.`)
+  } else if (e.t === 'silent') {
+    const silent = { ...state.silent }
+    for (const id of e.ids) {
+      if (e.on) silent[id] = e.ids
+      else delete silent[id]
+    }
+    const s = state.sheet
+    set({ silent, sheet: s?.kind === 'restart' && !silent[s.id] ? null : s })
   } else if (e.t === 'again') {
     const terms = { ...state.terms }
     for (const t of e.terms) terms[t.id] = { ...t, since: Date.now(), ...(terms[t.id]?.task ? { task: terms[t.id]!.task } : {}) }
@@ -384,7 +396,7 @@ export async function begin(): Promise<{ test: boolean }> {
   for (const t of s.terms) terms[t.id] = { ...t, since: Date.now(), ...(s.state.terms[t.id]?.task ? { task: s.state.terms[t.id]!.task } : {}) }
   set({
     ready: true, home: s.home, shells: s.shells, roots: s.state.roots, open: s.state.open, side: s.state.side, settings: s.state.settings,
-    terms, desk: D.reconcile(s.state.desk, Object.keys(terms)), full: await app.windowFull()
+    terms, silent: Object.fromEntries(s.silent.map((id) => [id, s.silent])), desk: D.reconcile(s.state.desk, Object.keys(terms)), full: await app.windowFull()
   })
   for (const e of early) hear(e)
   if (state.side === 'ex') await Promise.all(state.open.map(load)).then(rewatch)

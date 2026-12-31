@@ -11,6 +11,7 @@ const bridge: Bridge = {
   resize: (id, cols, rows) => ipcRenderer.send('host', { t: 'resize', id, cols, rows }),
   ack: (id, bytes) => ipcRenderer.send('host', { t: 'ack', id, bytes }),
   closeTerm: (id) => ipcRenderer.send('host', { t: 'close', id }),
+  restartTerms: (id) => ipcRenderer.send('restart', id),
   clearTerm: (id) => ipcRenderer.send('host', { t: 'clear', id }),
   commands: (id) => ipcRenderer.invoke('commands', id),
   theme: (c) => ipcRenderer.send('theme', c),

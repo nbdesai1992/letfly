@@ -74,7 +74,9 @@ export interface CommandRecord {
 }
 
 export type FromHost =
-  | { t: 'hello'; v: number; version: string; terms: TermInfo[] }
+  /** `beats` means this host sends a beat every few seconds, so silence can be trusted to mean trouble. */
+  | { t: 'hello'; v: number; version: string; terms: TermInfo[]; beats?: boolean }
+  | { t: 'beat' }
   | { t: 'refused'; reason: string }
   | { t: 'created'; re: number; info: TermInfo }
   | { t: 'failed'; re: number; error: string }

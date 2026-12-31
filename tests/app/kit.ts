@@ -135,9 +135,11 @@ export class App {
     if (!existsSync(dir)) return []
     return readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => {
       try {
-        return [JSON.parse(readFileSync(join(dir, f), 'utf8')).pid as number]
+        const { pid } = JSON.parse(readFileSync(join(dir, f), 'utf8')) as { pid: number }
+        process.kill(pid, 0)
+        return [pid]
       } catch {
-        // A host that is leaving takes its record with it.
+        // A host that is leaving takes its record with it, and one that died may leave it behind for a moment.
         return []
       }
     })

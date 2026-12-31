@@ -15,6 +15,9 @@ const HIGH = 1024 * 1024
 const LOW = 256 * 1024
 /** A redraw longer than this, in characters, is made again with less scrollback. */
 const MAX_REDRAW = 12 * 1024 * 1024
+/** After a program ends, wait this long with nothing more arriving, and never longer than the second number. As VS Code does. */
+const LAST_WORDS = 250
+const LAST_WORDS_MAX = 5000
 /** Modes the serialize addon leaves out: mouse encodings, alternate scroll, cursor visibility. */
 const EXTRA_MODES = [25, 1005, 1006, 1007, 1015, 1016]
 const HERE = hostname()
@@ -61,6 +64,9 @@ export class HostTerm implements Feedable {
   private attaching: (() => void) | null = null
   private poll: NodeJS.Timeout
   private gone = false
+  /** The person asked for it to close, so nobody is waiting for its last words. */
+  private closing = false
+  private saidAt = 0
   private launch: string | undefined
   private launching: NodeJS.Timeout | null = null
 
@@ -110,8 +116,14 @@ export class HostTerm implements Feedable {
     this.proc.onExit(({ exitCode }) => {
       this.gone = true
       clearInterval(this.poll)
-      // Show the last words before saying goodbye.
-      this.drained(() => this.on.exit(this, exitCode))
+      // Show the last words before saying goodbye. Some can arrive after the program has ended.
+      const ended = Date.now()
+      const leave = (): void => {
+        const wait = Math.min(Math.max(ended, this.saidAt) + LAST_WORDS, ended + LAST_WORDS_MAX) - Date.now()
+        if (this.closing || wait <= 0) this.drained(() => this.on.exit(this, exitCode))
+        else setTimeout(leave, wait)
+      }
+      leave()
     })
     this.poll = setInterval(() => void this.look(), 1500)
     this.poll.unref()
@@ -121,6 +133,7 @@ export class HostTerm implements Feedable {
 
   private take(chunk: Buffer): void {
     this.dirty = true
+    this.saidAt = Date.now()
     if (this.watched) {
       this.unacked += chunk.length
       this.on.data(this, chunk)
@@ -380,6 +393,7 @@ export class HostTerm implements Feedable {
   }
 
   kill(): void {
+    this.closing = true
     if (this.gone) return
     this.proc.kill('SIGHUP')
     // A program that ignores a hangup does not get to stay.

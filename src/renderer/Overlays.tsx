@@ -168,6 +168,7 @@ function Confirm({ title, body, yes, run }: { title: string; body: React.ReactNo
 export function Sheet() {
   const sheet = use((s) => s.sheet)
   const terms = use((s) => s.terms)
+  const silent = use((s) => s.silent)
   if (!sheet) return null
   let body: React.ReactNode = null
   if (sheet.kind === 'new') body = <NewTerminal cwd={sheet.cwd} />
@@ -175,6 +176,13 @@ export function Sheet() {
   else if (sheet.kind === 'close') {
     const t = terms[sheet.id]
     if (t) body = <Confirm title={`Close ${nameOf(t.cwd)}?`} body={<p>{t.running} is still running, and closing the terminal stops it.</p>} yes="Stop and Close" run={() => app.closeTerm(sheet.id)} />
+  } else if (sheet.kind === 'restart') {
+    const all = (silent[sheet.id] ?? []).filter((id) => terms[id])
+    if (all.length)
+      body = (
+        <Confirm title={all.length === 1 ? 'Restart this terminal?' : `Restart these ${all.length} terminals?`} yes="Restart" run={() => app.restartTerms(sheet.id)}
+          body={<><p>{all.length === 1 ? 'It has' : 'They share a process that has'} stopped answering. It may recover if you wait. Restarting stops whatever {all.length === 1 ? 'it was' : 'they were'} running. The {all.length === 1 ? 'folder and text come' : 'folders and text come'} back.</p>{all.length > 1 && <ul>{all.map((id) => <li key={id}>{nameOf(terms[id]!.cwd)}</li>)}</ul>}</>} />
+      )
   } else
     body = (
       <Confirm title={sheet.ids.length === 1 ? 'Close this idle shell?' : `Close these ${sheet.ids.length} idle shells?`}

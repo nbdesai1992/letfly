@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { BRAND } from '../brand'
 import type { AppEvent } from '../core/bridge'
 import type { Command } from '../core/keys'
+import { Restarts } from '../core/steady'
 import type { TermInfo, ToHost } from '../core/protocol'
 import { MIN_HEIGHT, MIN_WIDTH, readState, restartedLine, type AppState } from '../core/state'
 import { list, make, openOutside, Watch } from './files'
@@ -47,11 +48,12 @@ hosts.onJoin = (h) => {
 }
 hosts.onBack = (terms) => tell({ t: 'again', terms, restarted: false })
 /** A host died. Its shells are gone, but their folders and last words are not. */
-let lastLoss = 0
+const restarts = new Restarts()
+hosts.onSilent = (ids, on) => {
+  if (ids.length) tell({ t: 'silent', ids, on })
+}
 hosts.onLost = (ids) => {
-  const looping = Date.now() - lastLoss < 10_000
-  lastLoss = Date.now()
-  void (looping ? Promise.resolve([]) : bringBack(ids)).then((terms) => {
+  void (restarts.allow(Date.now()) ? bringBack(ids) : Promise.resolve([])).then((terms) => {
     if (terms.length) tell({ t: 'again', terms, restarted: true })
     const rest = ids.filter((id) => !terms.some((t) => t.id === id))
     if (rest.length) tell({ t: 'lost', ids: rest })
@@ -82,7 +84,8 @@ const shells = (): string[] => {
  * One that cannot start now is still remembered, and is tried again next time.
  */
 async function bringBack(only?: string[]): Promise<TermInfo[]> {
-  const live = new Set(hosts.terms.map((t) => t.id))
+  // One held by a host that has not answered yet may be alive. Two shells for one terminal would be worse than waiting.
+  const live = new Set([...hosts.terms.map((t) => t.id), ...hosts.waiting()])
   const missing = Object.entries(store.state.terms).filter(([id]) => !live.has(id) && (!only || only.includes(id)))
   const back = await Promise.all(
     missing.map(async ([id, t]) => {
@@ -105,7 +108,9 @@ function forgetOldText(): void {
 
 ipcMain.handle('start', async () => {
   for (const t of hosts.terms) if (!store.state.terms[t.id]) remember(t.id, { cwd: t.cwd, shell: t.shell })
-  return { state: store.state, terms: hosts.terms, home, shells: shells(), test: TEST }
+  const silent = hosts.waiting().filter((id) => store.state.terms[id])
+  const unheard = silent.map((id): TermInfo => ({ id, pid: 0, shell: store.state.terms[id]!.shell, cwd: store.state.terms[id]!.cwd, title: '', running: null, last: null, lastCode: null, cols: 100, rows: 30, createdAt: 0, alt: false, ready: false }))
+  return { state: store.state, terms: [...hosts.terms, ...unheard], silent, home, shells: shells(), test: TEST }
 })
 ipcMain.on('save', (_e, patch: Partial<AppState>) => {
   // Read it the way a file would be read, so a mistake in the interface cannot be saved.
@@ -118,6 +123,7 @@ ipcMain.handle('create', async (_e, o: { id: string; cwd: string; claude?: strin
   return info
 })
 ipcMain.on('host', (_e, m: Extract<ToHost, { id: string }>) => hosts.of(m.id)?.send(m))
+ipcMain.on('restart', (_e, id: string) => hosts.restart(id))
 ipcMain.handle('commands', (_e, id: string) => hosts.of(id)?.commands(id) ?? [])
 let colors: { fg: string; bg: string; cursor: string } | null = null
 ipcMain.on('theme', (_e, c: { fg: string; bg: string; cursor: string }) => {

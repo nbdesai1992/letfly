@@ -85,6 +85,72 @@ test('a terminal that ends leaves the desk, and a host that dies says so', async
   await expect.poll(() => app.text(b)).toContain('\nfine')
 })
 
+test('a host that crashes six times is started again each time, and the seventh time says so', async ({ app }) => {
+  await app.open()
+  const a = await app.shell(app.dir('importer'))
+  const b = await app.shell(app.dir('blog'), 'bg')
+  const pids = () => app.state((s) => Object.values(s.terms).map((t) => t.pid).sort().join())
+  for (let i = 1; i <= 6; i++) {
+    const was = await pids()
+    for (const pid of app.hostPids()) process.kill(pid, 'SIGKILL')
+    await expect.poll(async () => (await pids()) !== was && (await app.state((s) => Object.values(s.terms).filter((t) => t.ready).length)) === 2, { timeout: 12_000 }).toBe(true)
+    expect(await app.desk()).toBe(a)
+    expect(await app.bg()).toEqual([b])
+  }
+  await app.run(a, 'pwd')
+  await expect.poll(() => app.text(a)).toContain(app.dir('importer'))
+  for (const pid of app.hostPids()) process.kill(pid, 'SIGKILL')
+  await expect(app.page.locator('.note')).toContainText('2 terminals keep stopping')
+  await app.page.waitForTimeout(400)
+  await app.quit()
+  // Not forgotten: they are there the next time.
+  const again = new App(app.home, app.data)
+  await again.open()
+  expect((await again.state((s) => Object.keys(s.terms))).sort()).toEqual([a, b].sort())
+  await again.quit()
+})
+
+test('a frozen host says so, waits, and restarts only when asked', async ({ app }) => {
+  test.setTimeout(80_000)
+  await app.open()
+  const a = await app.shell(app.dir('importer'))
+  const b = await app.shell(app.dir('blog'))
+  await app.run(a, 'echo before-freezing')
+  await expect.poll(() => app.text(a)).toContain('\nbefore-freezing')
+  const [host] = app.hostPids()
+  process.kill(host!, 'SIGSTOP')
+  await expect(app.page.locator('.quiet')).toHaveCount(2, { timeout: 16_000 })
+  await expect(app.page.locator(`.row[data-id="${a}"]`)).toContainText('Not responding')
+  const c = await app.shell(app.home)
+  await app.run(c, 'echo elsewhere')
+  await expect.poll(() => app.text(c)).toContain('\nelsewhere')
+  process.kill(host!, 'SIGCONT')
+  await expect(app.page.locator('.quiet')).toHaveCount(0)
+  await app.run(a, 'echo after-freezing')
+  await expect.poll(() => app.text(a)).toContain('\nafter-freezing')
+
+  // The text is saved every 15 seconds.
+  const saved = join(app.data, 'screens', `${a}.txt`)
+  await expect.poll(() => existsSync(saved) && readFileSync(saved, 'utf8').includes('\nbefore-freezing'), { timeout: 20_000 }).toBe(true)
+  // Again, and this time the app is closed and opened while it is frozen.
+  process.kill(host!, 'SIGSTOP')
+  await app.quit()
+  const again = new App(app.home, app.data)
+  const t0 = Date.now()
+  await again.open()
+  expect(Date.now() - t0).toBeLessThan(7000)
+  await expect(again.page.locator('.quiet')).toHaveCount(2)
+  expect((await again.desk()).split(/ \| |\//).sort()).toEqual([a, b, c].sort())
+  await again.page.locator(`[data-restart="${b}"]`).click()
+  await expect(again.page.locator('#sheet h2')).toHaveText('Restart these 2 terminals?')
+  await again.page.locator('#sheet .hi').click()
+  await expect(again.page.locator('.quiet')).toHaveCount(0)
+  await expect.poll(() => again.text(a), { timeout: 15_000 }).toMatch(/before-freezing[\s\S]*Restarted/)
+  await again.run(a, 'echo fresh')
+  await expect.poll(() => again.text(a)).toContain('\nfresh')
+  await again.quit()
+})
+
 test('clicking the Dock icon while starting up loses nothing', async ({ app }) => {
   await app.open()
   const ids = [await app.shell(app.dir('importer')), await app.shell(app.dir('blog')), await app.shell(app.home)]

@@ -5,9 +5,10 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { PROTOCOL, canSpeak, type CreateOptions, type FromHost, type TermInfo } from '../core/protocol'
-import { HostClient } from '../host/client'
+import { CONNECTING, CREATE, Listener } from '../core/steady'
+import { HostClient, Unanswered } from '../host/client'
 import type { HostConfig, HostRecord } from '../host/server'
-import { sessionIdentity } from '../mac/identity'
+import { bootOf, sessionIdentity } from '../mac/identity'
 
 const run = promisify(execFile)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -33,6 +34,9 @@ const alive = (pid: number): boolean => {
   }
 }
 
+/** The Mac has restarted since, so nothing from then can still be running. When in doubt, no. */
+const before = (a: string, b: string): boolean => bootOf(a) !== bootOf(b) && ![bootOf(a), bootOf(b)].includes('unknown')
+
 /** A newer build with the same version number is still a different program. */
 export function buildKey(src: HostSource): string {
   const script = src.bundle ? join(src.bundle, src.script) : src.script
@@ -50,13 +54,19 @@ export class Hosts {
   private owner = new Map<string, HostClient>()
   private primary: HostClient | null = null
   private starting: Promise<HostClient> | null = null
+  private ears = new Map<HostClient, Listener>()
+  /** Hosts from last time that are running and have not answered yet. */
+  private quiet = new Map<string, HostRecord>()
+  private timer: NodeJS.Timeout | null = null
   onMessage: (m: FromHost) => void = () => {}
   onData: (id: string, bytes: Uint8Array) => void = () => {}
   /** Called for every host as it joins, old or new. */
   onJoin: (c: HostClient) => void = () => {}
   /** The connection dropped and was made again. These terminals are fine, but need drawing again. */
   onBack: (terms: TermInfo[]) => void = () => {}
-  /** True when a host is running but would not answer. Its terminals must not be started twice. */
+  /** These terminals' host stopped answering, or started again. Nothing is killed: their work may still be in it. */
+  onSilent: (ids: string[], silent: boolean) => void = () => {}
+  /** A host from an older build is running, will not answer, and cannot say what it holds. */
   unsure = false
   /** A host died and took these terminals with it. */
   onLost: (ids: string[]) => void = () => {}
@@ -71,12 +81,16 @@ export class Hosts {
   }
 
   get terms(): TermInfo[] {
-    return [...this.clients.values()].flatMap((c) => [...c.terms.values()])
+    return [...this.clients.values()].flatMap((c) => [...c.terms.values()].filter((t) => this.owner.get(t.id) === c))
+  }
+
+  /** Terminals held by hosts from last time that have not answered yet. */
+  waiting(): string[] {
+    return [...this.quiet.values()].flatMap((r) => r.ids ?? [])
   }
 
   /** Reconnect to every host still running. Returns the terminals they hold. */
   async adopt(): Promise<TermInfo[]> {
-    const key = buildKey(this.src)
     const dir = join(this.dataDir, 'run')
     const records = readdirSync(dir)
       .filter((f) => f.endsWith('.json'))
@@ -90,45 +104,113 @@ export class Hosts {
       .sort((a, b) => b.startedAt - a.startedAt)
     await Promise.all(
       records.map(async (rec) => {
-        if (!alive(rec.pid) || !canSpeak(PROTOCOL, rec.protocol)) {
-          if (!alive(rec.pid)) rmSync(join(dir, `${rec.hostId}.json`), { force: true })
-          return
-        }
+        // Its number may belong to some other program by now, so being alive is not enough.
+        if (!alive(rec.pid) || before(rec.identity, this.identity)) return this.strike(rec)
+        if (!canSpeak(PROTOCOL, rec.protocol)) return
         try {
-          this.join(await HostClient.open(rec))
-        } catch {
-          if (alive(rec.pid)) this.unsure = true
-          else rmSync(join(dir, `${rec.hostId}.json`), { force: true })
+          this.join(await HostClient.open(rec, 3000))
+        } catch (e) {
+          if (!(e instanceof Unanswered)) return this.strike(rec)
+          if (!rec.ids) this.unsure = true
+          this.quiet.set(rec.hostId, rec)
         }
       })
     )
     for (const rec of records) {
       const c = this.clients.get(rec.hostId)
-      if (!c) continue
-      if (!this.primary && rec.hostId.startsWith(key + '-') && rec.identity === this.identity) this.primary = c
-      else c.send({ t: 'retire' })
+      if (c) this.settleRole(c)
     }
-    if (!this.unsure) void this.sweep(key)
+    for (const rec of this.quiet.values()) void this.reach(rec)
+    if (!this.unsure) void this.sweep(buildKey(this.src))
     return this.terms
+  }
+
+  private strike(rec: HostRecord): void {
+    rmSync(join(this.dataDir, 'run', `${rec.hostId}.json`), { force: true })
+  }
+
+  /** One host takes new terminals. Any other stays only until its last terminal closes. */
+  private settleRole(c: HostClient): void {
+    if (this.primary === c) return
+    if (!this.primary && !this.starting && c.record.hostId.startsWith(buildKey(this.src) + '-') && c.record.identity === this.identity) this.primary = c
+    else c.send({ t: 'retire' })
+  }
+
+  /** Keep trying a host that was silent when we started. */
+  private async reach(rec: HostRecord): Promise<void> {
+    while (this.quiet.has(rec.hostId)) {
+      try {
+        const c = await HostClient.open(rec, CONNECTING)
+        if (!this.quiet.delete(rec.hostId)) return c.close()
+        this.join(c)
+        this.settleRole(c)
+        this.onSilent(rec.ids ?? [], false)
+        this.onBack([...c.terms.values()])
+      } catch (e) {
+        if (e instanceof Unanswered && alive(rec.pid)) continue
+        if (!this.quiet.delete(rec.hostId)) return
+        this.strike(rec)
+        this.onSilent(rec.ids ?? [], false)
+        if (rec.ids?.length) this.onLost(rec.ids)
+      }
+    }
+  }
+
+  private held(c: HostClient): string[] {
+    return [...this.owner].filter(([, o]) => o === c).map(([id]) => id)
   }
 
   private join(c: HostClient): void {
     this.clients.set(c.record.hostId, c)
-    for (const id of c.terms.keys()) this.owner.set(id, c)
-    c.onData = (id, bytes) => this.onData(id, bytes)
+    for (const id of c.terms.keys()) if (!this.owner.has(id)) this.owner.set(id, c)
+    if (c.beats) {
+      this.ears.set(c, new Listener(Date.now()))
+      this.timer ??= setInterval(() => this.listen(), 1000)
+    }
+    c.onHeard = () => {
+      if (!this.ears.get(c)?.heard(Date.now())) return
+      this.settleRole(c)
+      this.onSilent(this.held(c), false)
+    }
+    // A host that was given up on may wake and mention a terminal that now lives elsewhere.
+    c.onData = (id, bytes) => {
+      if (this.owner.get(id) === c) this.onData(id, bytes)
+    }
     this.onJoin(c)
     c.onMessage = (m) => {
+      if ('id' in m && this.owner.get(m.id) !== c) return
       if (m.t === 'exit') this.owner.delete(m.id)
       this.onMessage(m)
     }
     c.onClose = () => {
+      const had = this.held(c)
+      if (this.ears.get(c)?.silent) this.onSilent(had, false)
+      this.ears.delete(c)
       this.clients.delete(c.record.hostId)
       const first = this.primary === c
       if (first) this.primary = null
-      const had = [...this.owner].filter(([, o]) => o === c).map(([id]) => id)
       for (const id of had) this.owner.delete(id)
       void this.again(c.record, had, first)
     }
+  }
+
+  private listen(): void {
+    const now = Date.now()
+    for (const [c, ear] of this.ears) if (ear.tick(now)) this.hush(c)
+  }
+
+  private hush(c: HostClient): void {
+    const ear = this.ears.get(c)
+    if (ear) ear.silent = true
+    if (this.primary === c) this.primary = null
+    this.onSilent(this.held(c), true)
+  }
+
+  /** The person chose to give up on a silent host. What it was running stops, and its terminals come back fresh. */
+  restart(id: string): void {
+    const c = this.owner.get(id)
+    const rec = c ? (this.ears.get(c)?.silent ? c.record : null) : [...this.quiet.values()].find((r) => r.ids?.includes(id))
+    if (rec) process.kill(rec.pid, 'SIGKILL')
   }
 
   /** The line went dead. If the host is still there, pick it up again. If not, say what was lost. */
@@ -145,6 +227,7 @@ export class Hosts {
       }
       await sleep(150)
     }
+    if (!alive(rec.pid)) this.strike(rec)
     if (lost.length) this.onLost(lost)
   }
 
@@ -222,7 +305,7 @@ export class Hosts {
     const file = join(this.dataDir, 'run', `${hostId}.json`)
     for (let i = 0; i < 1500; i++) {
       if (existsSync(file)) {
-        const c = await HostClient.open(JSON.parse(readFileSync(file, 'utf8')) as HostRecord)
+        const c = await HostClient.open(JSON.parse(readFileSync(file, 'utf8')) as HostRecord, CONNECTING)
         this.join(c)
         this.primary = c
         return c
@@ -237,15 +320,27 @@ export class Hosts {
   private async sweep(key: string): Promise<void> {
     const root = this.copies
     if (process.env.LETFLY_TEST_COPIES || !existsSync(root)) return
-    const used = new Set([key, ...[...this.clients.keys()].map((id) => id.slice(0, id.lastIndexOf('-')))])
+    const used = new Set([key, ...[...this.clients.keys(), ...this.quiet.keys()].map((id) => id.slice(0, id.lastIndexOf('-')))])
     for (const d of readdirSync(root)) if (!used.has(d)) rmSync(join(root, d), { recursive: true, force: true })
   }
 
   async create(opts: CreateOptions): Promise<TermInfo> {
-    const c = await this.current()
-    const info = await c.create(opts)
-    this.owner.set(info.id, c)
-    return info
+    for (let attempt = 1; ; attempt++) {
+      const c = await this.current()
+      this.owner.set(opts.id, c)
+      let late: NodeJS.Timeout | undefined
+      try {
+        return await Promise.race([c.create(opts), new Promise<never>((_, no) => (late = setTimeout(() => no(new Unanswered('The terminal host is not responding.')), CREATE)))])
+      } catch (e) {
+        if (this.owner.get(opts.id) === c) this.owner.delete(opts.id)
+        if (!(e instanceof Unanswered) || attempt > 1) throw e
+        // It may wake up and do as it was asked. Ask it to undo that, and go elsewhere.
+        c.send({ t: 'close', id: opts.id })
+        this.hush(c)
+      } finally {
+        clearTimeout(late)
+      }
+    }
   }
 
   of(id: string): HostClient | undefined {
@@ -257,6 +352,10 @@ export class Hosts {
   }
 
   disconnect(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+    this.ears.clear()
+    this.quiet.clear()
     for (const c of this.clients.values()) {
       c.onClose = () => {}
       c.close()

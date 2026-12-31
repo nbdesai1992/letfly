@@ -4,12 +4,18 @@ import type { HostRecord } from './server'
 
 type Wait = { ok: (m: FromHost) => void; no: (e: Error) => void }
 
+/** The host is there, and says nothing. Any other failure means it is gone. */
+export class Unanswered extends Error {}
+
 /** The app's side of the connection to one host. */
 export class HostClient {
   terms = new Map<string, TermInfo>()
   onMessage: (m: FromHost) => void = () => {}
   onData: (id: string, bytes: Uint8Array) => void = () => {}
   onClose: () => void = () => {}
+  /** Anything at all arrived. */
+  onHeard: () => void = () => {}
+  beats = false
   private rq = 0
   private waits = new Map<number, Wait>()
 
@@ -26,7 +32,7 @@ export class HostClient {
       let ready = false
       const timer = setTimeout(() => {
         sock.destroy()
-        reject(new Error('the terminal host did not answer'))
+        reject(new Unanswered('the terminal host did not answer'))
       }, timeout)
       sock.setNoDelay(true)
       sock.on('connect', () => c.send({ t: 'hello', v: PROTOCOL, token: record.token }))
@@ -50,6 +56,7 @@ export class HostClient {
           sock.destroy()
           return
         }
+        c.onHeard()
         for (const f of frames) {
           if (f.kind === 'data') {
             c.onData(f.id, f.bytes)
@@ -58,6 +65,7 @@ export class HostClient {
           const m = f.msg
           if (m.t === 'hello') {
             ready = true
+            c.beats = m.beats === true
             clearTimeout(timer)
             for (const t of m.terms) c.terms.set(t.id, t)
             resolve(c)

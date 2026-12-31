@@ -51,6 +51,7 @@ export class Rig {
   hosts: Hosts
   exits = new Map<string, number>()
   bells = 0
+  silent = new Set<string>()
   screens = new Map<string, Terminal>()
   private n = 0
 
@@ -73,6 +74,7 @@ export class Rig {
         this.screens.set(m.id, s)
       }
     }
+    this.hosts.onSilent = (ids, on) => ids.forEach((id) => (on ? this.silent.add(id) : this.silent.delete(id)))
     this.hosts.onData = (id, bytes) => {
       this.screens.get(id)?.write(bytes, () => this.hosts.of(id)?.send({ t: 'ack', id, bytes: bytes.length }))
     }

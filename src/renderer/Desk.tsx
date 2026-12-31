@@ -68,6 +68,7 @@ function Pane({ id, over, grow }: { id: string; over?: boolean; grow: number }) 
   const home = use((s) => s.home)
   const root = use((s) => (s.terms[id] ? inside(s.terms[id]!.cwd, s.roots, s.home) : null))
   const finding = use((s) => s.find === id)
+  const silent = use((s) => !!s.silent[id])
   const to = use((s) => (s.drag?.to?.kind === 'pane' && s.drag.to.target === id ? s.drag.to.edge : null))
   const what = use((s) => doing(s, id))
   const swaps = use((s) => !!s.drag && s.desk.cols.some((c) => c.includes(s.drag!.id)))
@@ -95,6 +96,12 @@ function Pane({ id, over, grow }: { id: string; over?: boolean; grow: number }) 
           )}
         </div>
       </header>
+      {silent && (
+        <div className="quiet" role="status">
+          Not responding
+          <button className="link" data-restart={id} onClick={() => set({ sheet: { kind: 'restart', id } })}>Restart…</button>
+        </div>
+      )}
       <Screen id={id} />
       {finding && <Find id={id} />}
       {to && <div className={`drop ${to}`}>{says[to]}</div>}

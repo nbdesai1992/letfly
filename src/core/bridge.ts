@@ -5,7 +5,7 @@ import type { Entry } from './tree'
 
 /** Everything the interface may ask of the app. Nothing else is reachable from it. */
 export interface Bridge {
-  start(): Promise<{ state: AppState; terms: TermInfo[]; home: string; shells: string[]; test: boolean }>
+  start(): Promise<{ state: AppState; terms: TermInfo[]; silent: string[]; home: string; shells: string[]; test: boolean }>
   save(patch: Partial<AppState>): void
 
   /** With `claude`, starts Claude Code with that first message, which may be empty. */
@@ -17,6 +17,8 @@ export interface Bridge {
   resize(id: string, cols: number, rows: number): void
   ack(id: string, bytes: number): void
   closeTerm(id: string): void
+  /** Give up on a host that does not answer, and start its terminals again. */
+  restartTerms(id: string): void
   clearTerm(id: string): void
   commands(id: string): Promise<CommandRecord[]>
   theme(c: { fg: string; bg: string; cursor: string }): void
@@ -40,6 +42,8 @@ export type AppEvent =
   | { t: 'bell'; id: string }
   | { t: 'exit'; id: string; code: number }
   | { t: 'lost'; ids: string[] }
+  /** Their host stopped answering, or started again. They share it, so a restart affects them all. */
+  | { t: 'silent'; ids: string[]; on: boolean }
   /** These need drawing again. With `restarted`, their programs ended and the shells are new. */
   | { t: 'again'; terms: TermInfo[]; restarted: boolean }
   | { t: 'files'; dir: string }

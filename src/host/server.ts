@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { PROTOCOL, FrameReader, frameData, frameJson, type CreateOptions, type FromHost, type ToHost } from '../core/protocol'
+import { BEAT } from '../core/steady'
 import { Feeder } from './feeder'
 import { HostTerm, type Colors } from './term'
 import { baseEnv, loginShell, shellStart } from './env'
@@ -36,6 +37,8 @@ export interface HostRecord {
   protocol: number
   identity: string
   startedAt: number
+  /** The terminals it holds, so we know what to wait for if it does not answer. */
+  ids?: string[]
 }
 
 /** Old text kept for the day after a reboot. Enough to remind, not a full log. */
@@ -67,6 +70,8 @@ export class HostServer {
   private retiring = false
   private idleTimer: NodeJS.Timeout | null = null
   private saver: NodeJS.Timeout
+  private heart: NodeJS.Timeout
+  private record: HostRecord | null = null
   private recordPath: string
   private savedDir: string
 
@@ -80,6 +85,8 @@ export class HostServer {
     this.events = createHttp((req, res) => this.hear(req, res))
     this.saver = setInterval(() => this.saveScreens(), SAVE_EVERY)
     this.saver.unref()
+    this.heart = setInterval(() => this.tell({ t: 'beat' }), BEAT)
+    this.heart.unref()
   }
 
   start(): Promise<void> {
@@ -92,7 +99,7 @@ export class HostServer {
       this.server.listen(this.cfg.socketPath, () => {
         process.umask(old)
         chmodSync(this.cfg.socketPath, 0o600)
-        const rec: HostRecord = {
+        this.record = {
           hostId: this.cfg.hostId,
           pid: process.pid,
           socketPath: this.cfg.socketPath,
@@ -102,11 +109,15 @@ export class HostServer {
           identity: this.cfg.identity,
           startedAt: Date.now()
         }
-        writeWhole(this.recordPath, JSON.stringify(rec))
+        this.writeRecord()
         this.maybeLeave()
         resolve()
       })
     })
+  }
+
+  private writeRecord(): void {
+    if (this.record) writeWhole(this.recordPath, JSON.stringify({ ...this.record, ids: [...this.terms.keys()] }))
   }
 
   // ---------------------------------------------------------------- what Claude Code tells us
@@ -191,7 +202,7 @@ export class HostServer {
         return
       }
       c.ok = true
-      this.send(c, { t: 'hello', v: PROTOCOL, version: this.cfg.version, terms: [...this.terms.values()].map((t) => t.info) })
+      this.send(c, { t: 'hello', v: PROTOCOL, version: this.cfg.version, terms: [...this.terms.values()].map((t) => t.info), beats: true })
       return
     }
     const term = 'id' in m ? this.terms.get(m.id) : undefined
@@ -259,6 +270,7 @@ export class HostServer {
       bell: (x) => this.tell({ t: 'bell', id: x.info.id }),
       exit: (x, code) => {
         this.terms.delete(x.info.id)
+        this.writeRecord()
         for (const c of this.clients) c.watching.delete(x.info.id)
         rmSync(join(this.savedDir, `${x.info.id}.txt`), { force: true })
         this.tell({ t: 'exit', id: x.info.id, code })
@@ -267,6 +279,7 @@ export class HostServer {
       }
     }, () => this.colors)
     this.terms.set(opts.id, t)
+    this.writeRecord()
     this.maybeLeave()
     return t
   }
@@ -295,6 +308,8 @@ export class HostServer {
   leave(code = 0): void {
     this.saveScreens()
     clearInterval(this.saver)
+    clearInterval(this.heart)
+    this.record = null
     try {
       const rec = JSON.parse(readFileSync(this.recordPath, 'utf8')) as HostRecord
       if (rec.pid === process.pid) rmSync(this.recordPath, { force: true })
