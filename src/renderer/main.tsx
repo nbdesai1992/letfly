@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import '@xterm/xterm/css/xterm.css'
 import './style.css'
 import { commandFor } from '../core/keys'
+import { inWords } from '../core/say'
 import { startDragging } from './drag'
 import { Stage } from './Desk'
 import { askQuit, openFile, save, shut, startFiles } from './opened'
@@ -16,6 +17,7 @@ function App() {
   const side = use((s) => s.side)
   const full = use((s) => s.full)
   const note = use((s) => s.note)
+  const { update, later, version } = { update: use((s) => s.update), later: use((s) => s.later), version: use((s) => s.version) }
   return (
     <div className={`win${side ? '' : ' noside'}${full ? ' full' : ''}`} id="win">
       <Bar />
@@ -29,6 +31,13 @@ function App() {
       <Ghost />
       <Tip />
       <Card />
+      {!note && update.at === 'ready' && !later && (
+        <div className="note" role="status" id="update">
+          {inWords(update, version)}
+          <button className="btn hi" onClick={() => app.restartToUpdate()}>Restart</button>
+          <button className="link" onClick={() => set({ later: true })}>Later</button>
+        </div>
+      )}
       {note && <div className="note" role="status">{note}<button className="link" onClick={() => set({ note: null })}>OK</button></div>}
     </div>
   )
@@ -73,5 +82,5 @@ void begin().then((started) => {
     }
   })
   // For the app's own tests, which read terminals and state directly.
-  if (started.test) Object.assign(window, { lf: { get, set, views, pretendFront, pretendIdle, openWith, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
+  if (started.test) Object.assign(window, { lf: { get, set, views, pretendFront, pretendIdle, openFile, openWith, newTerminal, toBackground, toDesk, look, text: (id: string) => views.get(id)?.text() ?? null } })
 })

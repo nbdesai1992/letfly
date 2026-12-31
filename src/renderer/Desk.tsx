@@ -7,7 +7,7 @@ import { Day } from './Day'
 import { Files } from './Files'
 import { Summary } from './Summary'
 import { Trace } from './Trace'
-import { folderInfo, get, nameOf, newTerminal, hereOr, set, split, swapIn, app, markUnread, toBackground, toDesk, toggleTrace, use, type State, type Term } from './store'
+import { addFolder, folderInfo, get, nameOf, newTerminal, hereOr, set, split, swapIn, app, markUnread, toBackground, toDesk, toggleTrace, use, type State, type Term } from './store'
 import { views } from './views'
 
 export const Mark = ({ t }: { t: Term }) => <i className={`m ${markOf(t)}`} data-mark={t.id} />
@@ -170,6 +170,29 @@ function Pane({ id, over, grow }: { id: string; over?: boolean; grow: number }) 
   )
 }
 
+/** The first thing anyone sees, and what an empty desk goes back to. */
+function Welcome() {
+  const first = use((s) => s.roots[0])
+  if (first)
+    return (
+      <div className="empty first">
+        <h1>Start in {nameOf(first)}</h1>
+        <p>Or right-click any folder on the left and choose Open in Integrated Terminal.</p>
+        <button className="btn hi" id="w-claude" onClick={() => void newTerminal({ cwd: first, claude: true })}>Claude Code</button>
+        <button className="btn" id="w-term" onClick={() => void newTerminal({ cwd: first })}>Terminal</button>
+      </div>
+    )
+  return (
+    <div className="empty first">
+      <h1>Run many terminals. Read the ones that come back.</h1>
+      <p>Four fit on the desk. The rest keep running in the background, and turn blue when they have something for you, or orange when they need you.</p>
+      <p>Choose a folder you work in to begin.</p>
+      <button className="btn hi" id="w-folder" onClick={() => void addFolder()}>Choose a Folder…</button>
+      <button className="btn" id="w-term" onClick={() => void newTerminal({ cwd: hereOr() })}>Just open a terminal</button>
+    </div>
+  )
+}
+
 export function Stage() {
   const d = use((s) => s.desk)
   const any = use((s) => Object.keys(s.terms).length > 0)
@@ -192,11 +215,13 @@ export function Stage() {
       {view === 'day' && <Day />}
       {terms && <div className="stage" id="stage" aria-label="Desk">
         {d.cols.length === 0 && (
-          <div className="empty">
-            {any ? 'The desk is clear. Drag a terminal here, or start a new one.' : 'Start a terminal, or add a folder in the Explorer and open one there.'}
-            <br />
-            <button className="btn" onClick={() => void newTerminal({ cwd: hereOr() })}>New terminal</button>
-          </div>
+          any ? (
+            <div className="empty">
+              The desk is clear. Drag a terminal here, or start a new one.
+              <br />
+              <button className="btn" onClick={() => void newTerminal({ cwd: hereOr() })}>New terminal</button>
+            </div>
+          ) : <Welcome />
         )}
         {d.cols.map((c, i) => (
           <Fragment key={i}>

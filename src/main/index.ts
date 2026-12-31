@@ -23,6 +23,7 @@ import { envFor, info, saveWorkspace, varsFrom, type FolderInfo } from './folder
 import { Hosts, sourceOf } from './hosts'
 import { buildMenu } from './menu'
 import { Store } from './store'
+import { Updater } from './update'
 import { readTrace } from './trace'
 
 const TEST = !!process.env.LETFLY_TEST
@@ -50,7 +51,8 @@ if (!app.requestSingleInstanceLock()) app.exit(0)
 const home = process.env.HOME || homedir()
 const data = app.getPath('userData')
 const store = new Store(data)
-const hosts = new Hosts(data, sourceOf(app.getAppPath(), process.execPath, app.isPackaged, app.getVersion()))
+const source = sourceOf(app.getAppPath(), process.execPath, app.isPackaged, app.getVersion())
+const hosts = new Hosts(data, source)
 let win: BrowserWindow | null = null
 
 const tell = (e: AppEvent): void => {
@@ -217,7 +219,7 @@ ipcMain.handle('start', async () => {
   for (const t of hosts.terms) if (!store.state.terms[t.id]) remember(t.id, { cwd: t.cwd, shell: t.shell })
   const silent = hosts.waiting().filter((id) => store.state.terms[id])
   const unheard = silent.map((id): TermInfo => ({ id, pid: 0, shell: store.state.terms[id]!.shell, cwd: store.state.terms[id]!.cwd, title: '', running: null, last: null, lastCode: null, cols: 100, rows: 30, createdAt: 0, alt: false, ready: false, agent: null, rang: null, resume: null, env: null, settingsFile: null }))
-  return { state: store.state, terms: [...hosts.terms, ...unheard], silent, home, shells: shells(), test: TEST, drafts: Object.fromEntries(drafts), quitting }
+  return { state: store.state, terms: [...hosts.terms, ...unheard], silent, home, shells: shells(), test: TEST, drafts: Object.fromEntries(drafts), quitting, version: app.getVersion(), update: updater.state }
 })
 ipcMain.on('save', (_e, patch: Partial<AppState>) => {
   // Read it the way a file would be read, so a mistake in the interface cannot be saved.
@@ -308,11 +310,58 @@ ipcMain.handle('save-doc', (_e, path: string, text: string, tag: string | null) 
 /** What you have typed and not saved, by file. In memory only, since it may be a password. It outlives the window, but not the app. */
 const drafts = new Map<string, Draft>()
 ipcMain.on('draft', (_e, path: string, d: Draft | null) => void (d ? drafts.set(path, d) : drafts.delete(path)))
-ipcMain.on('quit-later', () => void (quitting = false))
+ipcMain.on('quit-later', () => {
+  quitting = false
+  restarting = false
+})
 ipcMain.on('quit-now', () => {
   drafts.clear()
-  app.quit()
+  if (restarting) void restartToUpdate()
+  else app.quit()
 })
+
+// ------------------------------------------------------------------ new versions
+
+const updater = new Updater(
+  {
+    // Tests have releases of their own, signed with a key of their own.
+    from: (TEST && process.env.LETFLY_UPDATES) || `https://github.com/${BRAND.repo}/releases/latest/download`,
+    ...(TEST && process.env.LETFLY_UPDATES_KEY ? { key: process.env.LETFLY_UPDATES_KEY } : {}),
+    arch: process.arch === 'arm64' || app.runningUnderARM64Translation ? 'arm64' : 'x64',
+    have: app.getVersion(),
+    bundle: source.bundle,
+    dir: join(data, 'updates')
+  },
+  (update) => tell({ t: 'update', update })
+)
+/** Now and then, without a word unless there is something new. */
+async function lookForUpdate(): Promise<void> {
+  if (store.state.settings.updates && !(await updater.stuck())) await updater.check()
+}
+ipcMain.handle('check-update', async () => {
+  const why = await updater.stuck()
+  if (why) return { at: 'failed', why }
+  await updater.check()
+  return updater.state
+})
+/** Someone chose to restart, and may first have to say what happens to unsaved words. */
+let restarting = false
+async function restartToUpdate(): Promise<void> {
+  if (drafts.size) {
+    restarting = true
+    app.quit()
+    return
+  }
+  restarting = false
+  try {
+    await updater.install()
+  } catch (e) {
+    return tell({ t: 'say', text: e instanceof Error ? e.message : 'The update did not work.' })
+  }
+  if (!process.env.LETFLY_TEST_STAY) app.relaunch()
+  app.quit()
+}
+ipcMain.on('restart-to-update', () => void restartToUpdate())
 ipcMain.handle('letters', (_e, roots: string[]) => letters(roots))
 
 /** The record of one day, and of the week before it for whatever was still going on at midnight. */
@@ -480,7 +529,13 @@ void app.whenReady().then(async () => {
   Menu.setApplicationMenu(buildMenu((command: Command) => {
     if (!win) openWindow()
     tell({ t: 'command', command })
-  }, () => void quitAll()))
+  }, () => void quitAll(), () => {
+    const ask = (): void => tell({ t: 'look-for-update' })
+    if (win) return ask()
+    openWindow()
+    win!.webContents.once('did-finish-load', ask)
+  }, (page) => void (TEST ? opened.push(page) : shell.openExternal(`https://github.com/${BRAND.repo}${page}`))))
+  app.setAboutPanelOptions({ applicationName: BRAND.name, applicationVersion: app.getVersion(), version: '', copyright: 'Free and open source, under the MIT license.\nWorks with Claude Code. Not made by or connected to Anthropic.', website: `https://github.com/${BRAND.repo}` })
   serveFiles(app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL)
   for (const [event, on] of [['lock-screen', true], ['unlock-screen', false]] as const) powerMonitor.on(event as 'lock-screen', () => hosts.each((h) => h.send({ t: 'locked', on })))
   await hosts.adopt()
@@ -493,4 +548,7 @@ void app.whenReady().then(async () => {
   openWindow()
   count()
   hosts.prepare()
+  if (!app.isPackaged || (TEST && !process.env.LETFLY_UPDATES)) return
+  setTimeout(() => (void updater.tidy(), void lookForUpdate()), TEST ? 500 : 10_000)
+  setInterval(() => void lookForUpdate(), 24 * 3_600_000)
 })

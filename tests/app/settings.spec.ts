@@ -13,7 +13,7 @@ test('settings take effect, and are kept', async ({ app }) => {
   await expect.poll(() => app.text(id)).toMatch(/\nv3\.|\nv5\./)
   expect(await app.page.evaluate((i) => (window as any).lf.views.get(i).term.options.fontSize, id)).toBe(16)
   await app.page.waitForTimeout(300)
-  expect(JSON.parse(readFileSync(join(app.data, 'state.json'), 'utf8')).settings).toEqual({ fontSize: 16, shell: '/bin/bash', optionIsMeta: true, notify: true, badge: true, record: true })
+  expect(JSON.parse(readFileSync(join(app.data, 'state.json'), 'utf8')).settings).toEqual({ fontSize: 16, shell: '/bin/bash', optionIsMeta: true, notify: true, badge: true, record: true, updates: true })
 })
 
 test('the menu does what the keys do', async ({ app }) => {

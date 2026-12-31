@@ -148,6 +148,6 @@ test('drawing from an empty start', async () => {
   const app = new App()
   await app.save({ side: 'ex' }).open({ width: 1440, height: 900 })
   await expect(app.page.locator('#ex')).toContainText('No folder is open yet')
-  await expect(app.page.locator('.empty')).toContainText('Start a terminal')
+  await expect(app.page.locator('.empty')).toContainText('Choose a folder you work in to begin')
   await app.end()
 })

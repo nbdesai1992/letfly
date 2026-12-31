@@ -321,9 +321,15 @@ function Quit({ files }: { files: string[] }) {
   const box = useRef<HTMLButtonElement>(null)
   useEffect(() => box.current?.focus(), [])
   // However this closes, unless something was chosen, the answer is not to quit.
-  useEffect(() => () => app.quitLater(), [])
+  const chosen = useRef(false)
+  useEffect(() => () => void (chosen.current || app.quitLater()), [])
   return (
-    <form className="sheet" id="sheet" onSubmit={(e) => (e.preventDefault(), set({ sheet: null }), void saveAllAndQuit(files))}>
+    <form className="sheet" id="sheet" onSubmit={(e) => {
+      e.preventDefault()
+      chosen.current = true
+      set({ sheet: null })
+      void saveAllAndQuit(files)
+    }}>
       <h2>Save your changes before quitting?</h2>
       <ul>{files.map((f) => <li key={f}>{nameOf(f)}</li>)}</ul>
       <p>Without saving, what you typed is lost. Your terminals keep running either way.</p>
@@ -359,6 +365,7 @@ function SettingsSheet() {
       <label className="ck"><input type="checkbox" id="s-notify" checked={s.notify} onChange={(e) => change({ notify: e.target.checked })} /><span>Notify me when a terminal needs me<br /><small>Only while you are in another app.</small></span></label>
       <label className="ck"><input type="checkbox" id="s-badge" checked={s.badge} onChange={(e) => change({ badge: e.target.checked })} /><span>Count what is new on the Dock icon</span></label>
       <label className="ck"><input type="checkbox" id="s-record" checked={s.record} onChange={(e) => change({ record: e.target.checked })} /><span>Keep the record behind the Day page<br /><small>Times and folder names, in a file on this Mac. Never what you type.</small></span></label>
+      <label className="ck"><input type="checkbox" id="s-updates" checked={s.updates} onChange={(e) => change({ updates: e.target.checked })} /><span>Look for new versions once a day<br /><small>Asks GitHub, and sends nothing about you. You choose when to restart.</small></span></label>
       <label className="ck"><input type="checkbox" id="s-meta" checked={s.optionIsMeta} onChange={(e) => change({ optionIsMeta: e.target.checked })} /><span>Option works as Meta<br /><small>Turn this off to type accents and symbols with Option.</small></span></label>
       <div className="btns"><button className="btn hi">Done</button></div>
     </form>

@@ -2,6 +2,8 @@ import { useSyncExternalStore } from 'react'
 import type { AppEvent, Bridge } from '../core/bridge'
 import type { FolderInfo } from '../main/folders'
 import { agreement, type Workspace } from '../core/workspace'
+import type { Update } from '../core/update'
+import { inWords } from '../core/say'
 import * as D from '../core/desk'
 import type { Command } from '../core/keys'
 import { cut } from '../core/names'
@@ -92,13 +94,17 @@ export interface State {
   over: string | null
   full: boolean
   note: string | null
+  version: string
+  update: Update
+  /** You will restart for the new version some other time. */
+  later: boolean
   now: number
 }
 
 const f = freshState()
 let state: State = {
   ready: false, home: '', shells: [], roots: f.roots, open: f.open, side: f.side, view: 'term', beside: false, tabs: [], tab: null, folders: {}, touched: {}, desk: f.desk, terms: {}, silent: {}, settings: f.settings, entries: {},
-  sel: null, making: null, flash: null, pick: null, menu: null, sheet: null, drag: null, find: null, fold: [], traced: [], held: null, over: null, full: false, note: null, now: Date.now()
+  sel: null, making: null, flash: null, pick: null, menu: null, sheet: null, drag: null, find: null, fold: [], traced: [], held: null, over: null, full: false, note: null, version: '', update: { at: 'none' }, later: false, now: Date.now()
 }
 const subs = new Set<() => void>()
 
@@ -449,6 +455,14 @@ export async function showSide(side: 'terms' | 'ex'): Promise<void> {
   rewatch()
 }
 
+/** Someone asked, so they get an answer whatever it is. */
+export async function lookForUpdate(): Promise<void> {
+  say('Looking for a newer version.')
+  const update = await app.checkUpdate().catch((): Update => ({ at: 'failed', why: 'Letfly could not look for a new version.' }))
+  if (update.at === 'ready') set({ update, later: false, note: null })
+  else say(inWords(update, state.version))
+}
+
 // ------------------------------------------------------------------ settings
 
 export function setFont(size: number): void {
@@ -545,6 +559,9 @@ function hear(e: AppEvent): void {
     for (const fn of fileSubs) fn(e.dir)
   } else if (e.t === 'touched') set({ touched: e.files })
   else if (e.t === 'quitting') quitting()
+  else if (e.t === 'update') set({ update: e.update })
+  else if (e.t === 'look-for-update') void lookForUpdate()
+  else if (e.t === 'say') say(e.text)
   else if (e.t === 'full') set({ full: e.on })
   else if (e.t === 'show' && state.terms[e.id]) look(e.id)
 }
@@ -557,7 +574,7 @@ export async function begin(): Promise<Awaited<ReturnType<typeof app.start>>> {
   const terms: Record<string, Term> = {}
   for (const t of s.terms) terms[t.id] = { ...t, since: Date.now(), ...(s.state.terms[t.id]?.task ? { task: s.state.terms[t.id]!.task } : {}) }
   set({
-    ready: true, home: s.home, shells: s.shells, roots: s.state.roots, open: s.state.open, side: s.state.side, settings: s.state.settings, tabs: s.state.tabs, tab: s.state.tab,
+    ready: true, version: s.version, update: s.update, home: s.home, shells: s.shells, roots: s.state.roots, open: s.state.open, side: s.state.side, settings: s.state.settings, tabs: s.state.tabs, tab: s.state.tab,
     terms, silent: Object.fromEntries(s.silent.map((id) => [id, s.silent])), desk: D.reconcile(s.state.desk, Object.keys(terms)), full: await app.windowFull()
   })
   for (const e of early) hear(e)

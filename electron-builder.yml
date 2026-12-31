@@ -18,7 +18,8 @@ npmRebuild: false
 mac:
   category: public.app-category.developer-tools
   minimumSystemVersion: '13.0'
-  # No Apple membership needed. Set CSC_NAME later to sign with one.
+  icon: build-assets/icon.icns
+  # No Apple membership needed. With one, scripts/release.mjs signs and notarizes when LETFLY_APPLE_ID is set.
   identity: '-'
   hardenedRuntime: false
   gatekeeperAssess: false

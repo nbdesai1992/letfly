@@ -3,6 +3,7 @@ import type { Command } from './keys'
 import type { CommandRecord, TermInfo } from './protocol'
 import type { AppState } from './state'
 import type { Trace } from './session'
+import type { Update } from './update'
 import type { Entry } from './tree'
 import type { Workspace } from './workspace'
 import type { Doc } from '../main/docs'
@@ -16,7 +17,7 @@ export interface Draft {
 
 /** Everything the interface may ask of the app. Nothing else is reachable from it. */
 export interface Bridge {
-  start(): Promise<{ state: AppState; terms: TermInfo[]; silent: string[]; home: string; shells: string[]; test: boolean; drafts: Record<string, Draft>; quitting: boolean }>
+  start(): Promise<{ state: AppState; terms: TermInfo[]; silent: string[]; home: string; shells: string[]; test: boolean; drafts: Record<string, Draft>; quitting: boolean; version: string; update: Update }>
   save(patch: Partial<AppState>): void
 
   /** With `claude`, starts Claude Code with that first message, which may be empty. `like` gives it the tools of another terminal. */
@@ -58,6 +59,10 @@ export interface Bridge {
   saveDoc(path: string, text: string, tag: string | null): Promise<{ saved: boolean; doc: Doc | null }>
   /** Words typed and not saved, kept by the app in case the window goes away. */
   draft(path: string, d: Draft | null): void
+  /** Look for a new version now, and say how it went. */
+  checkUpdate(): Promise<Update>
+  /** Put the new version in place and open it. Terminals keep running. */
+  restartToUpdate(): void
   /** Quit without asking again, or not after all. */
   quitNow(): void
   quitLater(): void
@@ -98,3 +103,8 @@ export type AppEvent =
   | { t: 'full'; on: boolean }
   /** Someone is quitting, and there are words that are not saved. */
   | { t: 'quitting' }
+  | { t: 'update'; update: Update }
+  /** Someone chose Check for Updates. */
+  | { t: 'look-for-update' }
+  /** Something to tell the person, in words. */
+  | { t: 'say'; text: string }

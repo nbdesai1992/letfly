@@ -115,7 +115,7 @@ describe('saved state', () => {
     expect(leftLine('.env', ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])).toContain('A, B, C, D, E, F and 2 more in .env')
     expect(readState({ agreed: { '/a': { env: 'x', label: 'X', over: '', start: '[]', no: 'n', other: 1 }, b: {} } }).agreed).toEqual({ '/a': { env: 'x', label: 'X', over: '', start: '[]', no: 'n' } })
     expect(readState({ terms: { a: { cwd: '/x', env: 'e', envAt: '/p', file: '.env', fileAt: '/q' } } }).terms.a).toEqual({ cwd: '/x', shell: '', env: 'e', envAt: '/p', file: '.env', fileAt: '/q' })
-    expect(s.settings).toEqual({ fontSize: 28, shell: '', optionIsMeta: true, notify: true, badge: true, record: true })
+    expect(s.settings).toEqual({ fontSize: 28, shell: '', optionIsMeta: true, notify: true, badge: true, record: true, updates: true })
     expect(s.window.width).toBe(1100)
     expect(s.desk.cols).toEqual([['a']])
     expect(s.desk.split.x).toBe(0.8)

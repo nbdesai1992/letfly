@@ -27,6 +27,8 @@ export interface Settings {
   badge: boolean
   /** Keep the record behind the Day page. */
   record: boolean
+  /** Look for new versions once a day. */
+  updates: boolean
 }
 
 export interface AppState {
@@ -57,7 +59,7 @@ export const freshState = (): AppState => ({
   side: 'terms',
   desk: emptyDesk(),
   terms: {},
-  settings: { fontSize: 12.5, shell: '', optionIsMeta: true, notify: true, badge: true, record: true },
+  settings: { fontSize: 12.5, shell: '', optionIsMeta: true, notify: true, badge: true, record: true, updates: true },
   agreed: {},
   tabs: [],
   tab: null,
@@ -106,7 +108,8 @@ export function readState(raw: unknown): AppState {
       optionIsMeta: bool(set.optionIsMeta, true),
       notify: bool(set.notify, true),
       badge: bool(set.badge, true),
-      record: bool(set.record, true)
+      record: bool(set.record, true),
+      updates: bool(set.updates, true)
     },
     agreed: Object.fromEntries(Object.entries(obj(s.agreed)).filter(([p]) => p.startsWith('/')).map(([p, a]) => [p, { ...some(obj(a), 'env'), ...some(obj(a), 'label'), ...some(obj(a), 'over'), ...some(obj(a), 'start'), ...some(obj(a), 'no') }])),
     tabs,

@@ -2,7 +2,7 @@ import { Menu, type MenuItemConstructorOptions } from 'electron'
 import { BRAND } from '../brand'
 import { SHORTCUTS, type Command } from '../core/keys'
 
-export function buildMenu(run: (c: Command) => void, quitAll: () => void): Menu {
+export function buildMenu(run: (c: Command) => void, quitAll: () => void, checkUpdate: () => void, open: (page: string) => void): Menu {
   const item = (label: string, c: Command): MenuItemConstructorOptions => ({ label, accelerator: SHORTCUTS[c].show, click: () => run(c) })
   const line: MenuItemConstructorOptions = { type: 'separator' }
   return Menu.buildFromTemplate([
@@ -10,6 +10,7 @@ export function buildMenu(run: (c: Command) => void, quitAll: () => void): Menu 
       label: BRAND.name,
       submenu: [
         { role: 'about' },
+        { label: 'Check for Updates…', click: checkUpdate },
         line,
         item('Settings…', 'settings'),
         line,
@@ -58,6 +59,13 @@ export function buildMenu(run: (c: Command) => void, quitAll: () => void): Menu 
         { role: 'togglefullscreen' }
       ]
     },
-    { role: 'windowMenu' }
+    { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [
+        { label: `${BRAND.name} on GitHub`, click: () => open('') },
+        { label: 'Report a Problem…', click: () => open('/issues/new') }
+      ]
+    }
   ])
 }

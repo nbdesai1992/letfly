@@ -6,7 +6,7 @@ import { baseName, parent } from '../core/tree'
 import { canEdit, edit, openFile, refresh, save, shut, stopEditing, typed, useDirty, useOpen, type Open } from './opened'
 import { Guard } from './Guard'
 import { drawn, Markdown } from './Markdown'
-import { set, use } from './store'
+import { say, set, use } from './store'
 
 /** One editor, made when the first file with code is shown, and reused after that. */
 function Code({ path, o }: { path: string; o: Open }) {
@@ -61,7 +61,7 @@ function Code({ path, o }: { path: string; o: Open }) {
       }
       e.updateOptions({ readOnly: true })
       setReady(true)
-    })
+    }).catch(() => say('Letfly was updated while it was open. Quit and open it again to see files.'))
     return () => {
       gone = true
       made.current?.dispose()
