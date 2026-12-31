@@ -77,6 +77,18 @@ describe('a day', () => {
     const b = axis(readDay(D, [e(at(1), 'a', 'asked')], at(24)))
     expect(b.ticks.length).toBeLessThan(10)
     expect(axis(readDay(D, [], at(9))).ticks).toEqual([])
+    const span = (all: Entry[], now = at(24)): number[] => {
+      const x = axis(readDay(D, all, now))
+      return [(x.from - at(0)) / min(60), (x.to - at(0)) / min(60)]
+    }
+    // Read and left alone, before and after: the hours of work fill the page.
+    expect(span([e(at(-3), 'a', 'asked'), e(at(-2), 'a', 'read'), e(at(9, 10), 'a', 'asked'), e(at(10), 'a', 'finished'), e(at(13, 5), 'a', 'read')])).toEqual([9, 14])
+    // Waiting overnight counts from when the Mac woke up, and until it slept.
+    expect(span([e(at(-3), 'a', 'finished'), { at: at(-2), event: 'away' }, { at: at(8, 30), event: 'here' }, e(at(9), 'a', 'read'), e(at(9), 'a', 'asked'), e(at(17), 'a', 'finished'), { at: at(18, 30), event: 'away' }])).toEqual([8, 19])
+    // Nothing but something read yesterday still makes a page.
+    expect(span([e(at(-3), 'a', 'read')])).toEqual([23, 24])
+    // Asleep the whole time it waited.
+    expect(span([e(at(-3), 'a', 'finished'), { at: at(-2), event: 'away' }, e(at(10), 'b', 'asked'), e(at(11), 'b', 'done')])).toEqual([10, 24])
     expect(axis(readDay(D, [e(at(9), 'a', 'asked')], at(9, 1))).to - at(9)).toBe(min(60))
   })
 })

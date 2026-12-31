@@ -35,7 +35,7 @@ export function Day() {
     return row ? `Terminal from ${clock(row.segments[0]!.from)}` : 'another terminal'
   }
   const a = axis(day)
-  const at = (t: number): number => ((t - a.from) / (a.to - a.from)) * 100
+  const at = (t: number): number => Math.min(1, Math.max(0, (t - a.from) / (a.to - a.from))) * 100
   const show = (e: { clientX: number; currentTarget: Element }, s: DayRow['segments'][number]): void => {
     const r = e.currentTarget.getBoundingClientRect()
     const slept = s.kind === 'back' && s.to - s.from - s.awake > 60_000 ? `, ${dur(s.awake)} of it with your Mac awake` : ''
@@ -66,7 +66,7 @@ export function Day() {
                   <div className="fold" key={r.terminal}>
                     <div className="l" title={name(r)}>{name(r)}{r.startedFrom && <small>started from {name(r.startedFrom)}</small>}</div>
                     <div className="tr" style={{ '--n': Math.round((a.to - a.from) / 3_600_000) } as React.CSSProperties}>
-                      {r.segments.map((s) => <button key={s.from} className={`sg ${s.kind}`} style={{ left: `${at(s.from)}%`, width: `${Math.max(0.15, at(s.to) - at(s.from))}%` }} aria-label={`${name(r)}. ${WORDS[s.kind]} for ${dur(s.to - s.from)}, from ${clock(s.from)}`} onPointerMove={(e) => show(e, s)} onFocus={(e) => show({ clientX: 0, currentTarget: e.currentTarget }, s)} onBlur={() => setTip(null)} />)}
+                      {r.segments.filter((s) => s.to > a.from && s.from < a.to).map((s) => <button key={s.from} className={`sg ${s.kind}`} style={{ left: `${at(s.from)}%`, width: `${Math.max(0.15, at(s.to) - at(s.from))}%` }} aria-label={`${name(r)}. ${WORDS[s.kind]} for ${dur(s.to - s.from)}, from ${clock(s.from)}`} onPointerMove={(e) => show(e, s)} onFocus={(e) => show({ clientX: 0, currentTarget: e.currentTarget }, s)} onBlur={() => setTip(null)} />)}
                     </div>
                   </div>
                 ))}

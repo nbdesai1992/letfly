@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { dateOf, readEntries } from '../../src/core/day'
@@ -26,13 +26,40 @@ describe.each(['/bin/zsh', '/bin/bash', '/usr/local/bin/fish'].filter((s) => exi
     expect(read('venv.txt')).toBe(join(rig.home, "it's; an env"))
     expect(read('token.txt')).toBe(secret)
     expect(read('claude.txt')).toContain('/resources/bin/claude')
-    expect(read('env.txt')).not.toMatch(/LETFLY_ENV/)
+    expect(read('env.txt')).not.toMatch(/LETFLY_ENV(_SET)?=/)
     expect(existsSync(join(rig.home, 'gotcha'))).toBe(false)
     // The value is not in any command line that other programs could list.
     expect(execFileSync('/bin/ps', ['-axww', '-o', 'command='], { encoding: 'utf8' })).not.toContain(secret)
     await rig.run(id, shell.endsWith('fish') ? 'set -gx PATH /usr/bin /bin' : 'export PATH=/usr/bin:/bin')
     await rig.run(id, `command -v python3 > "$HOME/later.txt"`)
     expect(read('later.txt')).toBe('/usr/bin/python3')
+  })
+
+  it('changes the tools Claude Code uses, not which Claude Code you get', async () => {
+    const put = (dir: string, name: string, text: string): string => {
+      mkdirSync(join(rig.home, dir), { recursive: true })
+      writeFileSync(join(rig.home, dir, name), text)
+      chmodSync(join(rig.home, dir, name), 0o755)
+      return join(rig.home, dir)
+    }
+    const says = (what: string): string => `#!/bin/sh\necho "${what} $(basename "$1")" > "$HOME/ran.txt"\n`
+    // An old copy that came with Node 20, and an even older Node that could not run Claude Code at all.
+    const old = put('node 20/bin', 'claude', '#!/usr/bin/env node\n')
+    put('node 20/bin', 'node', says('node 20'))
+    const env = { id: 'node:v20.1.0', label: 'Node 20', bin: old, set: {} }
+    const run = async (id: string): Promise<string> => (await rig.run(id, 'claude --version'), read('ran.txt'))
+    // It is the only one, so it is used.
+    rmSync(join(rig.home, '.local/bin/claude'))
+    expect(await run(await rig.open({ shell, cwd: rig.home, env }))).toBe('node 20 claude')
+    // Your usual one, installed on its own.
+    const usual = put('.local/bin', 'claude', `#!/bin/sh\necho "usual, with $(command -v node)" > "$HOME/ran.txt"\n`)
+    const id = await rig.open({ shell, cwd: rig.home, env })
+    expect(await run(id)).toBe(`usual, with ${old}/node`)
+    // Your usual one, installed with another Node. It keeps that Node.
+    put('.local/bin', 'claude', '#!/usr/bin/env node\n')
+    put('.local/bin', 'node', says('its own node'))
+    expect(await run(id)).toBe('its own node claude')
+    expect(usual).toBeTruthy()
   })
 })
 

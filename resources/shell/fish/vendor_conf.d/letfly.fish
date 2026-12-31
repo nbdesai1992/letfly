@@ -27,6 +27,7 @@ function __lf_prompt --on-event fish_prompt
             test (count $kv) -eq 2; and set -gx $kv[1] $kv[2]
         end
         set -gx PATH $__lf_env (string match -v -- $__lf_env $PATH)
+        set -gx LETFLY_ENV_BIN $__lf_env
         set -e PYTHONHOME
         set -g __lf_env
     end

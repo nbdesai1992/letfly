@@ -75,6 +75,8 @@ export interface Segment {
   to: number
   /** Milliseconds of it when the Mac was awake and unlocked. */
   awake: number
+  /** The part worth drawing: without sleep at either end, and without the hours after something was read. */
+  drawn: [number, number]
 }
 
 export interface DayRow {
@@ -116,7 +118,7 @@ export function readDay(date: string, entries: Entry[], now: number): Day {
   const close = (r: ReturnType<typeof row>, at: number): void => {
     if (!r.open) return
     const [a, b] = [Math.max(r.open.from, from), Math.min(at, end)]
-    if (b > a) r.segments.push({ kind: r.open.kind, from: a, to: b, awake: 0 })
+    if (b > a) r.segments.push({ kind: r.open.kind, from: a, to: b, awake: 0, drawn: [a, b] })
     r.open = null
   }
 
@@ -141,7 +143,15 @@ export function readDay(date: string, entries: Entry[], now: number): Day {
   if (left !== null) gaps.push({ from: left, to: end })
   for (const r of rows.values()) {
     close(r, end)
-    for (const s of r.segments) s.awake = s.to - s.from - gaps.reduce((n, g) => n + Math.max(0, Math.min(g.to, s.to) - Math.max(g.from, s.from)), 0)
+    for (const s of r.segments) {
+      s.awake = s.to - s.from - gaps.reduce((n, g) => n + Math.max(0, Math.min(g.to, s.to) - Math.max(g.from, s.from)), 0)
+      if (s.kind === 'work') continue
+      const first = gaps.find((g) => g.from <= s.from && g.to > s.from)?.to ?? s.from
+      const last = gaps.find((g) => g.from < s.to && g.to >= s.to)?.from ?? s.to
+      // Something read and then left alone stretches the page to midnight, or from it, and says nothing.
+      s.drawn = s.kind !== 'read' ? [Math.min(first, s.to), Math.max(last, s.from)] : s.from === from ? [s.to, s.to] : [s.from, s.to === end ? s.from : s.to]
+      if (s.drawn[0] > s.drawn[1]) s.drawn = [s.to, s.to]
+    }
   }
 
   const shown = [...rows.values()].filter((r) => r.segments.length)
@@ -165,8 +175,9 @@ export function axis(day: Day): { from: number; to: number; ticks: number[] } {
   const HOUR = 3_600_000
   // Hours are counted from the day's own midnight, so they are right on days when the clocks change.
   const floor = (t: number): number => day.from + Math.floor((t - day.from) / HOUR) * HOUR
-  const from = floor(Math.min(...all.map((s) => s.from)))
-  const last = Math.max(...all.map((s) => s.to))
+  // An hour that has only just begun is still drawn, and never one past the end of the day.
+  const from = Math.min(floor(Math.min(...all.map((s) => s.drawn[0]))), floor(day.to - 1))
+  const last = Math.max(...all.map((s) => s.drawn[1]))
   const to = Math.max(floor(last - 1) + HOUR, from + HOUR)
   const hours = Math.round((to - from) / HOUR)
   const step = [1, 2, 3, 4, 6].find((n) => hours / n <= 8) ?? 6

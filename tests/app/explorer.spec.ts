@@ -23,7 +23,7 @@ test('7 folder to terminal, the main flow', async ({ app }) => {
   await expect.poll(() => roots(app)).toEqual(['importer', 'storefront', 'blog'])
   await dir(app, 'blog').click({ button: 'right' })
   const items = await page.locator('#menu button').allTextContents()
-  expect(items).toEqual(['Open in Integrated Terminal', 'New File…', 'New Folder…', 'Add Folder to Workspace…', 'Remove Folder from Workspace'])
+  expect(items).toEqual(['Open in Integrated Terminal', 'New File…', 'New Folder…', 'Add Folder to Workspace…', 'Folder Settings…', 'Remove Folder from Workspace'])
   await page.locator('[data-m=term]').click()
   await expect(page.locator('.pane.focus .ph b')).toHaveText('blog')
   const id = (await app.desk()).split(' | ')[0]!
@@ -137,8 +137,10 @@ test('10 lines drop from the center of their arrows, rows are 22 pixels, names l
   expect(lit).toBe(1)
 })
 
-test('a file opens in its own app, for now', async ({ app }) => {
-  await app.page.locator(`[data-file="${app.dir('importer/pyproject.toml')}"]`).click()
+test('a file can also be opened in its own app', async ({ app }) => {
+  await app.page.locator(`[data-file="${app.dir('importer/pyproject.toml')}"]`).click({ button: 'right' })
+  await expect(app.page.locator('#menu button')).toHaveText(['Open', 'Open Beside Terminals', 'Open in Its Own App', 'Open in Integrated Terminal'])
+  await app.page.locator('[data-m=outside]').click()
   await expect.poll(() => app.electron.evaluate(() => (globalThis as any).letflyOpened)).toEqual([app.dir('importer/pyproject.toml')])
 })
 

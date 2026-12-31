@@ -30,6 +30,7 @@ __lf_after() {
     local pair
     while IFS= read -r pair; do [ -z "$pair" ] || export "$pair"; done <<< "$__lf_set"
     PATH="$__lf_env:$PATH"
+    export LETFLY_ENV_BIN="$__lf_env"
     unset PYTHONHOME
     __lf_env=
     [ -z "$__lf_bin" ] || PATH="$__lf_bin:$PATH"

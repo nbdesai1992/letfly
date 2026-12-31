@@ -19,7 +19,7 @@ function Code({ path, o }: { path: string; o: Open }) {
     void import('./monaco').then(({ monaco, languageOf }) => {
       if (gone) return
       const e = monaco.editor.create(box.current!, {
-        model: null, automaticLayout: true, minimap: { enabled: false }, fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace', fontSize: size, lineHeight: 1.6, scrollBeyondLastLine: false, renderLineHighlight: 'line',
+        model: null, automaticLayout: true, minimap: { enabled: false }, bracketPairColorization: { enabled: false }, fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace', fontSize: size, lineHeight: 1.6, scrollBeyondLastLine: false, renderLineHighlight: 'line',
         padding: { top: 12, bottom: 12 }, wordWrap: 'on', stickyScroll: { enabled: false }, unicodeHighlight: { nonBasicASCII: false }, quickSuggestions: false, suggestOnTriggerCharacters: false, wordBasedSuggestions: 'off', links: false, occurrencesHighlight: 'off'
       })
       let on = ''
@@ -46,7 +46,9 @@ function Code({ path, o }: { path: string; o: Open }) {
           }
           const was = e.getOption(monaco.editor.EditorOption.readOnly)
           e.updateOptions({ readOnly, domReadOnly: readOnly, renderLineHighlight: readOnly ? 'none' : 'line' })
-          if (was && !readOnly) e.focus()
+          // Never take the keyboard from something else you have started typing in.
+          const at = document.activeElement
+          if (was && !readOnly && (!at || at === document.body || at.closest('#file'))) e.focus()
         },
         dispose: () => {
           change.dispose()

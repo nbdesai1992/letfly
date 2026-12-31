@@ -95,3 +95,36 @@ test('a damaged record, or none, is still a page', async ({ app }) => {
   await app.page.locator('[data-view=day]').click()
   await expect(app.page.locator('.day h2')).toHaveText('Nothing yet today')
 })
+
+test('nothing you type, read, open or name is in the record or any log', async ({ app }) => {
+  app.standIn().save({ roots: [app.dir('blog')], open: [app.dir('blog')], side: 'ex' })
+  const tag = `zq${Date.now().toString(36)}`
+  writeFileSync(app.dir(`blog/${tag}-file.md`), `# ${tag} heading`)
+  writeFileSync(app.dir('blog/.env'), `KEY=${tag}-value\n`)
+  await app.open({ width: 1440, height: 900 })
+  const { page } = app
+  const a = await app.claude(app.dir('blog/_posts'), `Ask ${tag}`)
+  app.tell(a, { do: 'tool', name: 'Bash', inp: { command: `cat ${tag}-file.md` }, result: `${tag} came back` }, { do: 'event', name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: `rm ${tag}` } })
+  await app.is2(a, 'ask')
+  app.tell(a, { do: 'event', name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: `rm ${tag}` } }, { do: 'finish', text: `${tag} done` })
+  await app.is2(a, 'back')
+  const b = await app.shell(app.dir('blog'))
+  await app.run(b, `echo ${tag}; cd _posts; ls ${tag}-missing`)
+  await page.locator(`[data-file="${app.dir(`blog/${tag}-file.md`)}"]`).click()
+  await page.locator('[data-fact=edit]').click()
+  await expect(page.locator('.codebox[data-ready=true]')).toContainText(tag)
+  await page.keyboard.type(`more ${tag} `)
+  await page.keyboard.press('Meta+KeyS')
+  await expect(page.locator('.tabs .dot')).toHaveCount(0)
+  await page.locator(`[data-file="${app.dir('blog/.env')}"]`).click()
+  await page.locator('[data-view=day]').click()
+  await expect(page.locator('.rec pre')).toContainText('"event":"finished"')
+  await page.waitForTimeout(400)
+  await app.quit()
+  const has = (what: string): string[] => execFileSync('/bin/sh', ['-c', `grep -rlaF -- "$1" "$2" 2>/dev/null || true`, 'sh', what, app.data], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).map((f) => f.slice(app.data.length + 1))
+  // The search itself works: the folder is in the record, as the page says.
+  expect(has('"folder":"blog"')).toEqual([`record/${today}.jsonl`])
+  // What was on screen is kept to bring it back, and the open files' names to open them again. Nothing else has any of it.
+  expect(has(tag).filter((f) => !/^(screens\/|state\.json$)/.test(f))).toEqual([])
+  expect(has(`${tag}-value`)).toEqual([])
+})

@@ -68,3 +68,56 @@ for (const [w, h] of [[1440, 900], [1100, 720]] as const)
     await app.page.screenshot({ path: `test-results/looks/trace-${w}.png` })
     expect(await wide()).toEqual([])
   })
+
+for (const [w, h] of [[1440, 900], [1100, 720]] as const)
+  test(`files and the day fit at ${w} by ${h}`, async ({ app }) => {
+    const { mkdirSync: mk, writeFileSync: put, chmodSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { bounds, dateOf, writeEntry } = await import('../../src/core/day')
+    for (const v of ['v20.1.0', 'v22.3.0']) mk(join(app.home, '.nvm/versions/node', v, 'bin'), { recursive: true })
+    put(app.dir('storefront/.nvmrc'), '22\n')
+    mk(app.dir('importer/.venv/bin'), { recursive: true })
+    put(app.dir('importer/.venv/pyvenv.cfg'), 'version = 3.12.4\n')
+    put(app.dir('importer/.venv/bin/python'), '')
+    chmodSync(app.dir('importer/.venv/bin/python'), 0o755)
+    put(app.dir('importer/importer/schedule.py'), 'from datetime import datetime\nfrom zoneinfo import ZoneInfo\n\nZONE = ZoneInfo("UTC")\n\n\ndef next_run(now: datetime, hour: int = 2) -> datetime:\n    """The next nightly run, in UTC."""\n    run = now.astimezone(ZONE).replace(hour=hour, minute=0)\n    return run if run > now else run.replace(day=run.day + 1)  # tomorrow\n')
+    put(app.dir('storefront/notes/what-customers-ask.md'), '# What customers ask\n\nFrom **40 support emails** in November.\n\n1. Does it work with my shop?\n2. What does the free plan cover?\n   - 14 people asked this\n   - `3` thought it was a trial\n\n> I do not want to talk to sales.\n\n| Question | How often |\n|---|---|\n| Free plan | 14 |\n| Setup time | 9 |\n\n- [x] Rewrite the pricing page\n- [ ] Add a setup guide\n')
+    app.standIn().save({ roots: [app.dir('importer'), app.dir('storefront'), app.dir('blog')], open: [app.dir('importer'), app.dir('importer/importer'), app.dir('storefront'), app.dir('storefront/notes')], side: 'ex' })
+    // Yesterday, so the clock on the wall does not change the picture.
+    const day = dateOf(Date.now() - 86_400_000)
+    const at = (m: number) => bounds(day).from + (9 * 60 + m) * 60_000
+    const log: Record<string, [string, [string, number][]]> = {
+      a: ['storefront', [['asked', 65], ['finished', 80], ['read', 86], ['asked', 86], ['finished', 98], ['asked', 150], ['finished', 292], ['read', 314]]],
+      b: ['storefront', [['asked', 100], ['needs_you', 118], ['answered', 131], ['finished', 140], ['read', 152], ['asked', 298], ['done', 314]]],
+      c: ['reader-survey', [['asked', 35], ['finished', 70], ['read', 128], ['closed', 314]]],
+      d: ['reader-survey', [['asked', 160], ['finished', 185], ['read', 190], ['asked', 190], ['finished', 252], ['read', 314]]],
+      e: ['importer', [['asked', 240], ['finished', 262], ['asked', 309], ['done', 314]]]
+    }
+    mk(join(app.data, 'record'), { recursive: true })
+    put(join(app.data, 'record', `${day}.jsonl`), Object.entries(log).flatMap(([terminal, [folder, all]]) => all.map(([event, m]) => ({ at: at(m), event: event as 'asked', terminal, folder, ...(terminal === 'b' ? { from: 'a' } : {}) }))).toSorted((x, y) => x.at - y.at).map(writeEntry).join(''))
+    await app.open({ width: w, height: h })
+    const wide = () => app.page.evaluate(() => [document.documentElement, ...document.querySelectorAll<HTMLElement>('.ph, .bar, .vh, .day, .sheet, .menu, .fr, .f')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className} ${e.scrollWidth}>${e.clientWidth} ${e.textContent?.slice(0, 60)}`))
+    const shot = async (name: string) => {
+      await app.page.waitForTimeout(250)
+      await app.page.screenshot({ path: `test-results/looks/${name}-${w}.png` })
+      expect(await wide()).toEqual([])
+    }
+    await app.shell(app.dir('storefront'))
+    await app.shell(app.dir('importer'))
+    await app.page.locator('.pane.focus .chip').click()
+    await shot('envs')
+    await app.page.keyboard.press('Escape')
+    await app.page.locator(`[data-file="${app.dir('importer/importer/schedule.py')}"]`).click()
+    await expect(app.page.locator('.codebox[data-ready=true] .view-line').first()).toBeVisible()
+    await shot('code')
+    await app.page.locator(`[data-file="${app.dir('storefront/notes/what-customers-ask.md')}"]`).click()
+    await app.page.locator('[data-fact=beside]').click()
+    await shot('beside')
+    await app.page.locator('[data-view=day]').click()
+    await app.page.locator('[data-day=prev]').click()
+    await expect(app.page.locator('.tr').first()).toBeVisible()
+    await shot('day')
+    await app.page.locator(`[data-dir="${app.dir('importer')}"]`).click({ button: 'right' })
+    await app.page.locator('[data-m=set]').click()
+    await shot('folder')
+  })

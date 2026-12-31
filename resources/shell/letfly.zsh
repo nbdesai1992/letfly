@@ -22,6 +22,7 @@ __lf_precmd() {
     local pair
     for pair in "${(@f)__lf_set}"; do [[ -z "$pair" ]] || builtin export "$pair"; done
     path=("$__lf_env" "${(@)path:#$__lf_env}")
+    builtin export LETFLY_ENV_BIN="$__lf_env"
     unset PYTHONHOME
     __lf_env=
   fi

@@ -4,33 +4,47 @@
 # settings file for this session only. Your own settings and hooks still apply.
 self=$(dirname "$0")
 real=
+own=
+last=
 old_ifs=$IFS
 IFS=:
-for dir in $PATH; do
+for dir in $PATH "$LETFLY_ENV_BIN"; do
+  # An environment picked in Letfly changes the tools Claude Code uses, not which Claude Code
+  # you get. A copy that came with a Node version is used only when there is no other.
+  if [ -n "$dir" ] && [ "$dir" = "$LETFLY_ENV_BIN" ] && [ -z "$last" ]; then
+    last=1
+    continue
+  fi
   if [ -n "$dir" ] && ! [ "$dir" -ef "$self" ] && [ -f "$dir/claude" ] && [ -x "$dir/claude" ]; then
     real=$dir/claude
+    # Installed through npm, it goes on using the Node it came with.
+    if [ -n "$LETFLY_ENV_BIN" ] && [ -x "$dir/node" ] && [ "$(head -c 19 "$real" 2>/dev/null | tr -d '\0')" = "#!/usr/bin/env node" ]; then own=$dir/node; fi
     break
   fi
 done
 IFS=$old_ifs
+run() {
+  if [ -n "$own" ]; then exec "$own" "$real" "$@"; fi
+  exec "$real" "$@"
+}
 if [ -z "$real" ]; then
   echo "claude: command not found" >&2
   exit 127
 fi
 if [ -z "$LETFLY_EVENTS" ] || [ ! -r "$LETFLY_CLAUDE/settings.json" ]; then
-  exec "$real" "$@"
+  run "$@"
 fi
 # Only sessions you talk to. Commands such as "claude mcp list" are left alone.
 case "$1" in
   "" | -*) ;;
   *[!a-z-]*) ;;
   *) case " agents attach auth auto-mode config daemon doctor gateway install logs mcp migrate-installer plugin plugins project remote-control respawn rm setup-token stop ultrareview update upgrade " in
-    *" $1 "*) exec "$real" "$@" ;;
+    *" $1 "*) run "$@" ;;
   esac ;;
 esac
 for arg in "$@"; do
   case "$arg" in
-    -p | --print | --bare | --settings | --settings=* | -v | --version | -h | --help) exec "$real" "$@" ;;
+    -p | --print | --bare | --settings | --settings=* | -v | --version | -h | --help) run "$@" ;;
   esac
 done
-exec "$real" --settings "$LETFLY_CLAUDE/settings.json" "$@"
+run --settings "$LETFLY_CLAUDE/settings.json" "$@"
