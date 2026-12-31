@@ -24,7 +24,7 @@ def event(name, **more):
 def title(s): os.write(1, ('\x1b]0;%s\x07' % s).encode())
 def submit(text, auto=False):
     write({'type': 'user', 'origin': {'kind': 'task-notification' if auto else 'human'}, 'message': {'role': 'user', 'content': text}})
-    title('⠂ Working'); event('UserPromptSubmit', prompt=text)
+    title('◐ Stand-in work'); event('UserPromptSubmit', prompt=text)
     if not auto: out('> ' + text)
 def says(text): write({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}); out(text)
 def tool(name, inp, result='ok', bad=False, quiet=False):
@@ -34,11 +34,11 @@ def tool(name, inp, result='ok', bad=False, quiet=False):
     out('[%s]' % name)
     if not quiet: event('PostToolUseFailure' if bad else 'PostToolUse', tool_name=name, tool_input=inp)
 def finish(text='Done.', left=()):
-    says(text); title('✳ Claude'); write({'type': 'system', 'subtype': 'turn_duration', 'durationMs': 1})
+    says(text); title('✳ Claude Code'); write({'type': 'system', 'subtype': 'turn_duration', 'durationMs': 1})
     event('Stop', stop_hook_active=False, last_assistant_message=text, background_tasks=list(left), session_crons=[])
 
 old = termios.tcgetattr(0); tty.setraw(0)
-os.write(1, b'\x1b[?2004h'); out('Claude stand-in in ' + os.getcwd()); title('✳ Claude')
+os.write(1, b'\x1b[?2004h'); out('Claude stand-in in ' + os.getcwd()); title('✳ Claude Code')
 event('SessionStart', source='resume' if resume else 'startup')
 if message: submit(message)
 ctl = os.path.join(home, 'ctl', term); os.makedirs(os.path.dirname(ctl), exist_ok=True); open(ctl, 'a').close()
@@ -51,7 +51,7 @@ while going:
                 if line.strip(): submit(line)
                 line = ''
             elif c == '\x03' or c == '\x04': going = False
-            elif c == '\x1b': title('✳ Claude'); event('Interrupt', source='user', reason='stop', via='terminal'); write({'type': 'user', 'message': {'role': 'user', 'content': '[Request interrupted by user]'}}); out('Interrupted')
+            elif c == '\x1b': title('✳ Claude Code'); event('Interrupt', source='user', reason='stop', via='terminal'); write({'type': 'user', 'message': {'role': 'user', 'content': '[Request interrupted by user]'}}); out('Interrupted')
             elif c >= ' ': line += c; os.write(1, c.encode())
     for l in iter(f.readline, ''):
         o = json.loads(l); do = o.pop('do')

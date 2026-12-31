@@ -4,7 +4,7 @@ import * as pty from 'node-pty'
 import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
-import { Tracker, type Agent, type ClaudeEvent, type News } from '../core/agent'
+import { isClaudeTitle, Tracker, type Agent, type ClaudeEvent, type News } from '../core/agent'
 import { cut } from '../core/names'
 import { fitNote } from '../core/note'
 import type { CommandRecord, CreateOptions, TermInfo } from '../core/protocol'
@@ -411,7 +411,7 @@ export class HostTerm implements Feedable {
     }
     // Claude is in front and shows its title, but has told us nothing for a while. Its events are blocked.
     const busy = this.commands.at(-1)
-    if (!this.tracker.agent && busy && busy.ms === null && Date.now() - busy.at > 8000 && /^[✳\u2800-\u28ff]/.test(this.info.title)) this.report(this.tracker.guess(this.info.title, Date.now()))
+    if (!this.tracker.agent && busy && busy.ms === null && Date.now() - busy.at > 8000 && isClaudeTitle(this.info.title)) this.report(this.tracker.guess(this.info.title, Date.now()))
     if (!this.sawFolder && this.dirty) {
       const cwd = await processCwd(this.proc.pid)
       if (cwd && !this.sawFolder) this.set({ cwd })

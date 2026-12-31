@@ -21,6 +21,7 @@
     "test:app": "electron-vite build && playwright test",
     "test:limits": "electron-vite build && LETFLY_LIMITS=1 playwright test",
     "test:live": "electron-vite build && LETFLY_LIVE=1 vitest run --project live",
+    "test:live-app": "electron-vite build && LETFLY_LIVE=1 playwright test",
     "test:hours": "node tests/long/hours.mjs",
     "types": "tsc -p .",
     "lint": "oxlint --deny-warnings",

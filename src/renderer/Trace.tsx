@@ -5,7 +5,8 @@ import { clock, dur } from '../core/turns'
 import { Mark } from './Desk'
 import { app, use, type Term } from './store'
 
-const ending = (r: Request): string => (r.how === 'stopped' ? 'You stopped it' : r.how === 'open' ? 'Working on it' : r.last || (r.how === 'failed' ? 'Stopped with an error' : 'Finished'))
+/** The terminal knows best whether the last request is over. Its file can leave that out. */
+const ending = (r: Request, over: boolean): string => (r.how === 'stopped' ? 'You stopped it' : r.how === 'open' && !over ? 'Working on it' : r.last || (r.how === 'failed' ? 'Stopped with an error' : 'Finished'))
 
 /** What was asked, what was done and how it ended, in plain facts from Claude Code's own record. */
 export function Trace({ t }: { t: Term }) {
@@ -71,7 +72,7 @@ export function Trace({ t }: { t: Term }) {
                   {s.files && <><br />{s.files.map((f) => <button key={f} data-file={f} onClick={() => app.openOutside(f.startsWith('/') ? f : `${t.cwd}/${f}`)}>{f}</button>)}</>}
                 </li>
               ))}
-              <li className="x">{last ? <Mark t={t} /> : <i className="m idle" />}{ending(r)}</li>
+              <li className="x">{last ? <Mark t={t} /> : <i className="m idle" />}{ending(r, !last || ['back', 'read', 'done'].includes(t.agent!.st))}</li>
             </ol>
           </details>
         )

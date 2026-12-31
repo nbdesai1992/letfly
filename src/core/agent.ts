@@ -36,6 +36,10 @@ export interface Agent {
   approx: boolean
 }
 
+/** How Claude Code titles its window: a turning mark while it works, a star when it is idle, then a name. */
+const TITLE = /^([✳✻✶✢·*]|[\u2800-\u28ff◐-◓])\s+(.*)$/u
+export const isClaudeTitle = (title: string): boolean => TITLE.test(title)
+
 /** What just became worth telling someone about. */
 export type News = 'back' | 'ask' | null
 
@@ -263,7 +267,10 @@ export class Tracker {
       this.agent = { ...this.agent!, approx: true }
     }
     if (!this.agent!.approx) return null
-    const busy = /^[\u2800-\u28ff]/.test(title)
+    const [, mark, name] = TITLE.exec(title) ?? []
+    if (!mark) return null
+    if (name && name !== 'Claude Code' && name !== this.agent!.title) this.agent = { ...this.agent!, title: cut(name, 40) }
+    const busy = /[\u2800-\u28ff◐-◓]/u.test(mark)
     if (busy && this.agent!.st !== 'work') this.go('work', now)
     else if (!busy && this.agent!.st === 'work') {
       this.go('back', now)

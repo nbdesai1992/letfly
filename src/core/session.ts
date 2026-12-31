@@ -52,7 +52,8 @@ interface Act {
   detail?: string
 }
 
-const TESTS = /\btest_\w+\.py\b|\w+_test\.py\b|\b(pytest|vitest|jest|mocha|rspec|phpunit|tox|unittest)\b|\b(npm|pnpm|yarn|bun)\s+(run\s+)?(test|t)\b|\b(cargo|go|swift|deno|mix|dotnet|gradle|mvn|make|rake|playwright)\s+test\b/
+/** Running tests, and not just reading or listing them. */
+const TESTS = /\b(python[\d.]*|node|ruby|bun|deno|sh|bash)\s+(-\S+\s+)*\S*(\btest_\w+|\w+[._]test|\w+\.spec)\.\w+|\b(pytest|vitest|jest|mocha|rspec|phpunit|tox|unittest)\b|\b(npm|pnpm|yarn|bun)\s+(run\s+)?(test|t)\b|\b(cargo|go|swift|deno|mix|dotnet|gradle|mvn|make|rake|playwright)\s+test\b/
 
 /** "all 14 passed" or "2 failed", from what the test program printed. */
 export function testResult(out: string): string | null {
@@ -143,6 +144,8 @@ export class SessionReader {
   private skipped = 0
   private title: string | null = null
   private recap: string | null = null
+  /** Newer files say who wrote each message. Once one does, a message that does not say was not typed by you. */
+  private saysWho = false
   private root: string
 
   constructor(folder = '') {
@@ -181,6 +184,13 @@ export class SessionReader {
     for (const r of results) {
       const call = this.calls.get(str(r.tool_use_id))
       if (!call) continue
+      // It never ran, so it neither worked nor failed.
+      if (obj(e.permissionDecision).decision === 'reject' || (r.is_error === true && /doesn't want to (proceed|take this action)/.test(textOf(r.content)))) {
+        const what = { read: 'read a file', edit: 'change a file', write: 'write a file', run: 'run a command', test: 'run the tests', web: 'use the web', other: 'do that' }[call.kind]
+        Object.assign(call, { kind: 'other', text: `Was not allowed to ${what}` })
+        delete call.file
+        continue
+      }
       if (r.is_error === true) call.bad = true
       if (call.kind === 'test') {
         const detail = testResult(textOf(r.content))
@@ -200,7 +210,9 @@ export class SessionReader {
       return
     }
     const origin = obj(e.origin).kind
-    const person = e.isMeta !== true && (origin === undefined ? !/^\s*<[a-z][\w-]*>/.test(text) || text.startsWith('<pasted_content') : origin === 'human')
+    if (origin !== undefined) this.saysWho = true
+    const looksTyped = !/^\s*<[a-z][\w-]*>/.test(text) || text.startsWith('<pasted_content')
+    const person = e.isMeta !== true && e.isCompactSummary !== true && (origin === undefined ? !this.saysWho && looksTyped && !text.startsWith('This session is being continued from a previous conversation') : origin === 'human')
     const ask = plainPrompt(text)
     if (person && ask && !/^<(command|local-command)/.test(ask)) this.requests.push({ at, end: null, ask, how: 'open', last: '', closing: '', acts: [] })
     else if (now && origin === 'task-notification') {

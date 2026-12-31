@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { isServer, plainPrompt, Tracker, wants, type ClaudeEvent, type News } from './agent'
+import { isClaudeTitle, isServer, plainPrompt, Tracker, wants, type ClaudeEvent, type News } from './agent'
 
 const S = { session_id: 's1', transcript_path: '/t.jsonl' }
 const ev = (hook_event_name: string, more: ClaudeEvent = {}): ClaudeEvent => ({ ...S, hook_event_name, ...more })
@@ -199,7 +199,12 @@ describe('programs that are not Claude, and Claude without events', () => {
     const t = new Tracker()
     expect(t.guess('✳ Claude Code', 1)).toBeNull()
     expect(t.agent).toMatchObject({ approx: true, st: 'ready' })
-    t.guess('⠂ Fixing it', 2)
+    // As Claude Code 2.1.358 really does it.
+    t.guess('◐ Claude Code', 2)
+    expect(t.agent).toMatchObject({ st: 'work', title: null })
+    t.guess('◑ Lighthouse story', 3)
+    expect(t.agent).toMatchObject({ st: 'work', at: 2, title: 'Lighthouse story' })
+    expect(t.guess('vim notes', 4)).toBeNull()
     expect(t.agent!.st).toBe('work')
     expect(t.guess('✳ Fixing it', 9)).toBe('back')
     t.guess('⠐ More', 10)
@@ -210,6 +215,10 @@ describe('programs that are not Claude, and Claude without events', () => {
     expect(t.agent).toMatchObject({ approx: false, st: 'work' })
     expect(t.guess('✳', 21)).toBeNull()
     expect(t.agent!.st).toBe('work')
+  })
+  it('knows Claude’s window title from any other', () => {
+    expect(['✳ Claude Code', '⠐ Fix it', '◓ x'].every(isClaudeTitle)).toBe(true)
+    expect(['vim', '~/code', '', '◐'].some(isClaudeTitle)).toBe(false)
   })
   it('takes a better title and a note', () => {
     const t = busy()

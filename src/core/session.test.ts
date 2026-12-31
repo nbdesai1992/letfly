@@ -51,6 +51,24 @@ describe('a session file', () => {
     ])
   })
 
+  it('does not call reading a test running it, or being refused a failure', () => {
+    const refused = (name: string, input: object, how: object): string[] => {
+      const [call, result] = uses(name, input, 1, { bad: true, out: 'x' })
+      return [call!, JSON.stringify({ ...JSON.parse(result!), ...how })]
+    }
+    const no = { permissionDecision: { decision: 'reject' } }
+    const t = readSession([
+      user('go', 0),
+      ...uses('Bash', { command: 'cat test_clock.py', description: 'Show the test' }, 1),
+      ...uses('Bash', { command: 'python3 -u tests/test_clock.py' }, 1, { bad: true, out: 'FAILED (failures=2)' }),
+      ...refused('Bash', { command: 'pytest; echo $?' }, no),
+      ...refused('Bash', { command: 'rm x' }, no),
+      ...refused('Edit', { file_path: '/w/a' }, no),
+      ...uses('Write', { file_path: '/w/b' }, 1, { bad: true, out: "The user doesn't want to proceed with this tool use." })
+    ])
+    expect(t.requests[0]!.steps.map((s) => s.text)).toEqual(['Ran: Show the test', 'Ran the tests, 2 failed', 'Was not allowed to run the tests', 'Was not allowed to run a command', 'Was not allowed to change a file', 'Was not allowed to write a file'])
+  })
+
   it('says when you stopped it and when it failed', () => {
     const t = readSession([user('a', 0), user('[Request interrupted by user]', 5, { origin: undefined }), user('b', 10), says('API Error: limit', 12, { isApiErrorMessage: true }), user('c', 20), says('Fine', 21)])
     expect(t.requests.map((r) => [r.ask, r.how, r.end])).toEqual([['a', 'stopped', ms(5)], ['b', 'failed', ms(12)], ['c', 'open', null]])
@@ -67,6 +85,12 @@ describe('a session file', () => {
     const old = (text: string, more: object = {}): string => user(text, 0, { origin: undefined, ...more })
     const t = readSession([old('<command-name>/clear</command-name>'), old('hidden', { isMeta: true }), old('Real words'), old('<local-command-stdout>x</local-command-stdout>'), old('<pasted_content id="1">log</pasted_content id="1">')])
     expect(t.requests.map((r) => r.ask)).toEqual(['Real words', 'log'])
+  })
+
+  it('does not mistake Claude’s summary of an earlier conversation for your words', () => {
+    const summary = 'This session is being continued from a previous conversation that ran out of context.'
+    expect(readSession([user('hello', 0), user(summary, 5, { origin: undefined })]).requests).toHaveLength(1)
+    expect(readSession([user('hello', 0, { origin: undefined }), user(summary, 5, { origin: undefined }), user('x', 6, { origin: undefined, isCompactSummary: true })]).requests).toHaveLength(1)
   })
 
   it('survives damage, other people’s fields, and helpers', () => {
