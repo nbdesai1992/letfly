@@ -16,6 +16,8 @@ curl -fsSL https://github.com/nbdesai1992/letfly/releases/latest/download/instal
 
 You need macOS 13 or later, on Apple silicon or Intel. The line downloads the app, checks its signature and puts it in Applications. It changes nothing else, and [you can read it first](install.sh).
 
+Then open Letfly from Applications, choose a folder you work in, and click Claude Code. That last part needs [Claude Code](https://code.claude.com/docs) on your Mac already. Without it, everything else still works.
+
 **Please do not download the zip in a browser.** macOS blocks browser downloads of apps that Apple has not approved, and that approval costs $99 a year, which this project does not pay for yet. Files fetched by a command are not blocked. Apple does not support this route, and could close it one day.
 
 To remove it, choose Letfly > Quit and Close All Terminals, then:
@@ -34,7 +36,7 @@ Add `--everything` at the end to delete its settings and records too.
 
 ![The trace of a session, with each step it took](docs/trace.png)
 
-**Any folder opens as a terminal.** Right-click it and choose Open in Integrated Terminal, or use the small icon that shows when you point at it.
+**Any folder opens as a terminal.** Add the folders you work in to the Explorer on the left. Right-click any folder there and choose Open in Integrated Terminal, or use the small icon that shows when you point at it.
 
 **Files are there when you need them.** Markdown, web pages, tables, pictures and PDFs are drawn. Code opens in VS Code's own editor. If an agent changes a file while you are typing in it, you are asked which version to keep. Values in `.env` files stay hidden until you ask.
 

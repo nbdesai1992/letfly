@@ -27,9 +27,9 @@ import { Updater } from './update'
 import { readTrace } from './trace'
 
 const TEST = !!process.env.LETFLY_TEST
-/** Taken out of the code of a release, so nothing outside the app can say which key to trust. */
 declare const __RELEASE__: boolean
-const TESTABLE = !__RELEASE__
+/** Tests have releases of their own, signed with a key of their own. A release has no such thing in its code, so nothing outside the app can say which key to trust. */
+const own: { from?: string; key?: string } = __RELEASE__ ? {} : TEST ? { from: process.env.LETFLY_UPDATES, key: process.env.LETFLY_UPDATES_KEY } : {}
 if (process.env.LETFLY_DATA) app.setPath('userData', process.env.LETFLY_DATA)
 app.setName(BRAND.name)
 declareScheme()
@@ -345,9 +345,8 @@ ipcMain.on('quit-now', () => {
 
 const updater = new Updater(
   {
-    // Tests have releases of their own, signed with a key of their own.
-    from: (TESTABLE && TEST && process.env.LETFLY_UPDATES) || `https://github.com/${BRAND.repo}/releases/latest/download`,
-    ...(TESTABLE && TEST && process.env.LETFLY_UPDATES_KEY ? { key: process.env.LETFLY_UPDATES_KEY } : {}),
+    from: own.from || `https://github.com/${BRAND.repo}/releases/latest/download`,
+    ...(own.key ? { key: own.key } : {}),
     arch: process.arch === 'arm64' || app.runningUnderARM64Translation ? 'arm64' : 'x64',
     have: app.getVersion(),
     bundle: source.bundle,
@@ -569,7 +568,7 @@ void app.whenReady().then(async () => {
   openWindow()
   count()
   hosts.prepare()
-  if (!app.isPackaged || (TEST && !process.env.LETFLY_UPDATES)) return
+  if (!app.isPackaged || (TEST && !own.from)) return
   setTimeout(() => (void updater.tidy(), void lookForUpdate()), TEST ? 500 : 10_000)
   setInterval(() => void lookForUpdate(), 24 * 3_600_000)
 })
