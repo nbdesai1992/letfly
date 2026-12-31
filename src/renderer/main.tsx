@@ -43,13 +43,13 @@ window.addEventListener('keydown', (e) => {
   if (!c) return
   e.preventDefault()
   e.stopPropagation()
-  run(c, clear)
+  run(c, 'key', clear)
 }, true)
 
 startViews()
 void begin().then(({ test }) => {
   app.on((e) => {
-    if (e.t === 'command') run(e.command, clear)
+    if (e.t === 'command') run(e.command, 'menu', clear)
   })
   let was = get().settings
   syncViews()

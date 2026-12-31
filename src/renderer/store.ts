@@ -349,12 +349,12 @@ export function setFont(size: number): void {
 
 // ------------------------------------------------------------------ commands from keys and the menu
 
-let last = { c: '' as string, at: 0 }
-export function run(c: Command, clear: (id: string) => void): void {
-  // A key can reach us from the page and from the menu. Act once.
+let last = { c: '' as string, from: '', at: 0 }
+export function run(c: Command, from: 'key' | 'menu', clear: (id: string) => void): void {
+  // One key press can reach us from the page and from the menu. Act once. Two presses are two.
   const at = performance.now()
-  if (last.c === c && at - last.at < 60 && !['bigger', 'smaller'].includes(c)) return
-  last = { c, at }
+  if (last.c === c && last.from !== from && at - last.at < 60) return
+  last = { c, from, at }
   const id = D.current(state.desk)
   switch (c) {
     case 'side': void (state.side ? showSide(state.side) : showSide('terms')); break
