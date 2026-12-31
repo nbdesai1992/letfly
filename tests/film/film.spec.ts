@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bounds, dateOf, writeEntry } from '../../src/core/day'
-import { expect, test, type App } from '../app/kit'
+import { expect, test } from '../app/kit'
 
 /**
  * Takes the pictures in the README. The app is the real one. The projects are made up, and the conversations
