@@ -176,7 +176,7 @@ test('the interface crashing leaves the programs running, and comes back', async
   const back = app.page.waitForEvent('load').catch(() => {})
   await app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.forcefullyCrashRenderer())
   await back
-  await expect.poll(() => app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript("window.lf ? Object.values(window.lf.get().terms).map((t) => t.pid).join() + '|' + (window.lf.text(Object.keys(window.lf.get().terms)[0]) || '').includes('n5') : ''")), { timeout: 15_000 }).toBe(`${pid}|true`)
+  await expect.poll(() => app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript("window.lf ? Object.values(window.lf.get().terms).map((t) => t.pid).join() + '|' + (window.lf.text(Object.keys(window.lf.get().terms)[0]) || '').includes('n5') : ''")).catch(() => ''), { timeout: 15_000 }).toBe(`${pid}|true`)
   app.errors.length = 0
 })
 
